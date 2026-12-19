@@ -42,7 +42,19 @@ Before deploying your Cloud Run service, you need to set up an Artifact Reposito
 - Choose your option for vulnerability scanning (this will incur costs).
 - Click "Create".
 
-You will then be created to the newly created repository page. Click "Copy path" you will need this later. You should see something like this:
+Or create it from the command line:
+
+```bash
+gcloud artifacts repositories create ghcr \
+  --project=PROJECT_ID --location=LOCATION \
+  --repository-format=docker --mode=remote-repository \
+  --remote-docker-repo=https://ghcr.io
+```
+
+{: .note}
+A remote repository is a pull-through cache of GitHub Container Registry: you never build or push images into GCP. The first pull of a tag fetches it from `ghcr.io` and caches it. An existing standard repository can't be switched to remote mode, so create a new one next to it.
+
+You will then be taken to the newly created repository page. Click "Copy path" you will need this later. You should see something like this:
 
 ![Artifact Registry](step01.png)
 
@@ -50,7 +62,10 @@ You will then be created to the newly created repository page. Click "Copy path"
 
 - Navigate to the [Cloud Run page](https://console.cloud.google.com/run) in the GCP Console.
 - Click on "Deploy container".
-- In the container image URL field, copy the path to your Artifact Repository followed by `/thand-io/agent` and the desired tag (e.g., `latest`), resulting in a full path like `LOCATION-docker.pkg.dev/PROJECT_ID/REPOSITORY_NAME/thand-io/agent:latest`.
+- In the container image URL field, copy the path to your Artifact Repository followed by `/thand-io/agent` and a release tag (e.g., `v0.7.15`), resulting in a full path like `LOCATION-docker.pkg.dev/PROJECT_ID/REPOSITORY_NAME/thand-io/agent:v0.7.15`.
+
+{: .note}
+Prefer a release tag over `latest`. Cloud Run resolves the tag to a digest when it deploys, so a revision never changes on its own, and a pinned tag makes each deploy a known version you can roll back to. See [Updating to a new release](#updating-to-a-new-release).
 
 ![Cloud Run](step02.png)
 
@@ -66,6 +81,22 @@ This will deploy your service and provide you with a URL to access it. Nothing h
 errors until you configure the agent with proper authentication.
 
 ![Thand website](step04.png)
+
+### Updating to a new release
+
+Cloud Run does not pull a newer image when a tag moves. To roll out a new release, deploy a new revision with the new tag:
+
+```bash
+gcloud run deploy thand-agent \
+  --project=PROJECT_ID --region=LOCATION \
+  --image=LOCATION-docker.pkg.dev/PROJECT_ID/REPOSITORY_NAME/thand-io/agent:vX.Y.Z
+```
+
+[`deploy/gcp/deploy.sh`](https://github.com/thand-io/agent/blob/main/deploy/gcp/deploy.sh) does both steps: it creates the remote repository if it is missing and deploys the newest GitHub release (or `TAG=vX.Y.Z`). Only the image changes; the service's environment variables, secrets and service account are kept. Run it by hand, from CI, or from a Cloud Scheduler job to stay current.
+
+```bash
+PROJECT_ID=my-project REGION=europe-west1 SERVICE=thand-agent ./deploy/gcp/deploy.sh
+```
 
 ## Configuring Thand Agent on Cloud Run
 
