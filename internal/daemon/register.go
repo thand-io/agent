@@ -17,8 +17,14 @@ import (
 //	@Param			registration	body		config.RegistrationRequest	true	"Registration request"
 //	@Success		200				{object}	config.RegistrationResponse	"Registration successful"
 //	@Failure		400				{object}	map[string]any		"Bad request"
+//	@Failure		401				{object}	map[string]any		"Unauthorized"
 //	@Router			/register [post]
+//	@Security		BearerAuth
 func (s *Server) postRegister(c *gin.Context) {
+
+	if !s.requireSession(c) {
+		return
+	}
 
 	var registrationRequest config.RegistrationRequest
 	if err := c.ShouldBindJSON(&registrationRequest); err != nil {
@@ -31,17 +37,11 @@ func (s *Server) postRegister(c *gin.Context) {
 		return
 	}
 
-	// This is pretty much a stub for now and to provide
-	// a config for the cli
-
-	cfg := s.GetConfig()
-
+	// Services are deliberately not returned. They hold service credentials
+	// (Temporal, encryption, vault, LLM) that clients cannot use: Temporal
+	// services can only be set up in server mode.
 	c.JSON(http.StatusOK, config.RegistrationResponse{
-		Success:  true,
-		Services: &cfg.Services,
-		//Roles:     &cfg.Roles,
-		//Providers: &cfg.Providers,
-		//Workflows: &cfg.Workflows,
+		Success: true,
 	})
 
 }
