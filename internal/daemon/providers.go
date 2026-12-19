@@ -30,10 +30,6 @@ import (
 //	@Security		BearerAuth
 func (s *Server) getProviderIdentities(c *gin.Context) {
 
-	if !s.requireSession(c) {
-		return
-	}
-
 	providerName := c.Param("provider")
 	provider, err := s.Config.GetProviderByName(providerName)
 
@@ -99,10 +95,6 @@ func (s *Server) getProviderIdentities(c *gin.Context) {
 //	@Router			/provider/{provider}/roles [get]
 //	@Security		BearerAuth
 func (s *Server) getProviderRoles(c *gin.Context) {
-
-	if !s.requireSession(c) {
-		return
-	}
 
 	providerName := c.Param("provider")
 	provider, err := s.Config.GetProviderByName(providerName)
@@ -173,10 +165,6 @@ func (s *Server) getProviderRoles(c *gin.Context) {
 //	@Security		BearerAuth
 func (s *Server) getProviderByName(c *gin.Context) {
 
-	if !s.requireSession(c) {
-		return
-	}
-
 	providerName := c.Param("provider")
 	provider, err := s.Config.GetProviderByName(providerName)
 
@@ -210,10 +198,6 @@ func (s *Server) getProviderByName(c *gin.Context) {
 //	@Router			/provider/{provider}/permissions [get]
 //	@Security		BearerAuth
 func (s *Server) getProviderPermissions(c *gin.Context) {
-
-	if !s.requireSession(c) {
-		return
-	}
 
 	providerName := c.Param("provider")
 
@@ -287,10 +271,6 @@ func (s *Server) getProviderPermissions(c *gin.Context) {
 //	@Security		BearerAuth
 func (s *Server) getProviderResources(c *gin.Context) {
 
-	if !s.requireSession(c) {
-		return
-	}
-
 	providerName := c.Param("provider")
 
 	provider, err := s.Config.GetProviderByName(providerName)
@@ -351,10 +331,6 @@ func (s *Server) getProviderResources(c *gin.Context) {
 //	@Router			/provider/{provider}/tenants [get]
 //	@Security		BearerAuth
 func (s *Server) getProviderTenants(c *gin.Context) {
-
-	if !s.requireSession(c) {
-		return
-	}
 
 	providerName := c.Param("provider")
 

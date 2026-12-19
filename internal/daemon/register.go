@@ -22,10 +22,6 @@ import (
 //	@Security		BearerAuth
 func (s *Server) postRegister(c *gin.Context) {
 
-	if !s.requireSession(c) {
-		return
-	}
-
 	var registrationRequest config.RegistrationRequest
 	if err := c.ShouldBindJSON(&registrationRequest); err != nil {
 		s.getErrorPage(c, http.StatusBadRequest, "Invalid request payload", err)

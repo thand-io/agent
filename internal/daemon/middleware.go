@@ -539,22 +539,6 @@ func (s *Server) getUserFromElevationRequest(c *gin.Context, request models.Elev
 
 }
 
-// requireSession writes a 401 and returns false when the request carries no
-// valid user session. AuthMiddleware only populates the session context, so
-// server-mode handlers that must not be public call this before doing work.
-func (s *Server) requireSession(c *gin.Context) bool {
-	if !s.Config.IsServer() {
-		return true
-	}
-
-	if _, _, err := s.getSession(c); err != nil {
-		s.getErrorPage(c, http.StatusUnauthorized, "Unauthorized: a valid session is required", err)
-		return false
-	}
-
-	return true
-}
-
 func (s *Server) getSession(c *gin.Context, authProviders ...string) (string, *models.Session, error) {
 
 	providerName, foundSession, err := s.resolveSession(c, authProviders...)

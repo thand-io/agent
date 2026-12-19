@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -18,9 +19,10 @@ import (
 
 const endpointAuthTestProvider = "test-provider"
 
-// performEndpointAuthRequest routes a single request through the handler. When
-// authenticated is true a valid session is placed in the request context, the
-// same way AuthMiddleware does for a request that carries one.
+// performEndpointAuthRequest routes a single request through
+// RequireSessionMiddleware and the handler. When authenticated is true a valid
+// session is placed in the request context, the same way AuthMiddleware does
+// for a request that carries one.
 func performEndpointAuthRequest(
 	t *testing.T,
 	server *Server,
@@ -56,6 +58,7 @@ func performEndpointAuthRequest(
 		})
 	}
 
+	router.Use(server.RequireSessionMiddleware())
 	router.Handle(method, routePath, handler)
 
 	req := httptest.NewRequest(method, requestPath, bytes.NewReader(body))
@@ -136,4 +139,110 @@ func TestRegisterRequiresSessionAndOmitsServices(t *testing.T) {
 		assert.NotContains(t, response, "services")
 		assert.NotContains(t, w.Body.String(), "test-temporal-api-key")
 	})
+}
+
+// newServerModeRouter builds the router the way Start does, so the test sees
+// every route setupRoutes registers in server mode.
+func newServerModeRouter(t *testing.T) (*Server, *gin.Engine) {
+	t.Helper()
+
+	server := newTestCookieServer(t, sdkConstants.ModeServer, endpointAuthTestProvider)
+
+	gin.SetMode(gin.TestMode)
+	router := gin.New()
+	router.Use(ginsessions.SessionsMany(
+		[]string{ThandCookieName, ThandLegacyCookieName},
+		server.getSessionStore(server.Config.GetSecret()),
+	))
+	server.setupRoutes(router)
+
+	return server, router
+}
+
+// routesBeforeAuth are registered in setupRoutes before AuthMiddleware and so
+// are never covered by RequireSessionMiddleware.
+var routesBeforeAuth = map[string]bool{
+	"GET /favicon.ico":                   true,
+	"GET /styles.css":                    true,
+	"GET /swagger/*any":                  true,
+	"GET /.well-known/api-configuration": true,
+}
+
+func concreteRoutePath(route string) string {
+	segments := strings.Split(route, "/")
+	for i, segment := range segments {
+		if strings.HasPrefix(segment, ":") || strings.HasPrefix(segment, "*") {
+			segments[i] = "test-value"
+		}
+	}
+	return strings.Join(segments, "/")
+}
+
+// TestServerRoutesDenyByDefault fails when a server-mode route answers a
+// request that has no session, unless the route is listed as public. A new
+// route is therefore protected unless someone adds it to publicServerRoutes.
+func TestServerRoutesDenyByDefault(t *testing.T) {
+	server, router := newServerModeRouter(t)
+	publicRoutes := server.publicServerRoutes()
+
+	healthChecks := map[string]bool{}
+	for _, endpoint := range []string{
+		server.Config.Server.Health.Path,
+		server.Config.Server.Ready.Path,
+		server.Config.Server.Metrics.Path,
+	} {
+		if len(endpoint) > 0 {
+			healthChecks["GET "+endpoint] = true
+		}
+	}
+
+	routes := router.Routes()
+	require.NotEmpty(t, routes)
+
+	protected := 0
+	for _, route := range routes {
+		key := route.Method + " " + route.Path
+		if publicRoutes[key] || routesBeforeAuth[key] || healthChecks[key] {
+			continue
+		}
+		protected++
+
+		t.Run(key, func(t *testing.T) {
+			req := httptest.NewRequest(route.Method, concreteRoutePath(route.Path), nil)
+			req.Header.Set("Accept", "application/json")
+			w := httptest.NewRecorder()
+			router.ServeHTTP(w, req)
+			assert.Equal(t, http.StatusUnauthorized, w.Code,
+				"%s answered without a session. Protect it, or add it to publicServerRoutes if it must be reachable before login.", key)
+		})
+	}
+
+	// The API routes alone number well over this; a low count means the
+	// router was not built in server mode.
+	assert.Greater(t, protected, 30)
+}
+
+func TestPublicServerRoutesExist(t *testing.T) {
+	server, router := newServerModeRouter(t)
+
+	registered := map[string]bool{}
+	for _, route := range router.Routes() {
+		registered[route.Method+" "+route.Path] = true
+	}
+
+	for key := range server.publicServerRoutes() {
+		assert.True(t, registered[key], "publicServerRoutes lists %s, which is not a registered route", key)
+	}
+}
+
+func TestRequireSessionRedirectsBrowserToLogin(t *testing.T) {
+	_, router := newServerModeRouter(t)
+
+	req := httptest.NewRequest(http.MethodGet, "/executions", nil)
+	req.Header.Set("Accept", "text/html")
+	w := httptest.NewRecorder()
+	router.ServeHTTP(w, req)
+
+	assert.Equal(t, http.StatusTemporaryRedirect, w.Code)
+	assert.Equal(t, "/auth", w.Header().Get("Location"))
 }
