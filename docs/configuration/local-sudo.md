@@ -7,6 +7,9 @@ nav_order: 8
 
 # Local Sudo Configuration
 
+> **Note.** This branch now carries the macOS privilege broker, localbroker and the local sudo provider only. The sections below that describe device policy (`devices:`), the Temporal device-route and device-definition registries, execution planning, `local-presence` approvals and `local-notification` routing describe a design that was taken out of this branch. Routing work to the right machine is being rebuilt in thand-io/agent#340, and these docs will be updated there.
+
+
 Local sudo is configured in two parts:
 
 - the local provider enables the device-local execution backend

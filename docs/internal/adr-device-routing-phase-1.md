@@ -9,7 +9,7 @@ nav_order: 2
 
 ## Status
 
-Accepted.
+Superseded. The device registry and route registry this ADR describes were taken out of this branch, which now carries only the macOS privilege broker, localbroker and the local sudo provider. Device routing is being rebuilt on Temporal per-system workflows in thand-io/agent#340. The text below is kept unchanged as the record of the original decision.
 
 ## Context
 
