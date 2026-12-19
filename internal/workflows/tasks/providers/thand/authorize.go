@@ -3,6 +3,7 @@ package thand
 import (
 	"errors"
 	"fmt"
+	"github.com/thand-io/agent/internal/grants"
 	"maps"
 	"net/http"
 	"slices"
@@ -119,6 +120,9 @@ type authTask struct {
 	Identity         string
 	DeviceID         string
 	AuthorizeRequest *models.AuthorizeRoleRequest
+	// DevicePublicKey is the enrolled device key recorded in the plan; when
+	// set, the device's result must carry a valid attestation.
+	DevicePublicKey string
 }
 
 // executeAuthorization performs the main authorization workflow
@@ -183,6 +187,7 @@ func (t *thandTask) executeAuthorization(
 			Identity:         identityID,
 			DeviceID:         entry.DeviceID,
 			AuthorizeRequest: models.CloneAuthorizeRoleRequest(entry.AuthorizeRequest),
+			DevicePublicKey:  entry.DevicePublicKey,
 		})
 
 		log.WithFields(logrus.Fields{
@@ -354,6 +359,17 @@ func (t *thandTask) runAuthTask(
 
 		var resp models.AuthorizeRoleResponse
 		err := workflow.ExecuteChildWorkflow(ctx, wfName, *req).Get(ctx, &resp)
+		if err == nil {
+			// Accept a device result only if the enrolled device signed it.
+			err = verifyDeviceAttestation(
+				task.DevicePublicKey,
+				grants.ActionAuthorize,
+				task.EntryID,
+				task.DeviceID,
+				resp.Attestation,
+				authorizeResultDigest(&resp),
+			)
+		}
 		if err != nil {
 			return authResult{
 				Identity:    task.Identity,

@@ -3,6 +3,7 @@ package thand
 import (
 	"errors"
 	"fmt"
+	"github.com/thand-io/agent/internal/grants"
 	"maps"
 	"slices"
 	"strings"
@@ -74,6 +75,8 @@ type revokeTask struct {
 	Identity     string
 	DeviceID     string
 	RevokeReq    *models.WorkflowRevokeRoleRequest
+	// DevicePublicKey is the enrolled device key recorded in the plan.
+	DevicePublicKey string
 }
 
 func hydrateAuthorizeResponse(
@@ -166,11 +169,12 @@ func (t *thandTask) executeRevocationTask(
 		}
 
 		revokeTasks = append(revokeTasks, revokeTask{
-			EntryID:      entry.EntryID,
-			ProviderName: entry.ProviderName,
-			Identity:     identityID,
-			DeviceID:     entry.DeviceID,
-			RevokeReq:    &revokeReq,
+			EntryID:         entry.EntryID,
+			ProviderName:    entry.ProviderName,
+			Identity:        identityID,
+			DeviceID:        entry.DeviceID,
+			RevokeReq:       &revokeReq,
+			DevicePublicKey: entry.DevicePublicKey,
 		})
 
 		log.WithFields(logrus.Fields{
@@ -311,6 +315,20 @@ func (t *thandTask) runRevokeTask(
 			var resp models.RevokeRoleResponse
 			err := workflow.ExecuteChildWorkflow(childCtx, wfName, req).Get(childCtx, &resp)
 			if err == nil {
+				// Accept a device result only if the enrolled device signed it.
+				if verifyErr := verifyDeviceAttestation(
+					task.DevicePublicKey,
+					grants.ActionRevoke,
+					task.EntryID,
+					deviceID,
+					resp.Attestation,
+					revokeResultDigest(task.EntryID),
+				); verifyErr != nil {
+					return revokeResult{
+						Identity: task.Identity,
+						Error:    verifyErr,
+					}
+				}
 				return revokeResult{
 					Identity: task.Identity,
 					Output:   &resp,
