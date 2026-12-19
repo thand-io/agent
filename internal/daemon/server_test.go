@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"encoding/json"
+	sdkConstants "github.com/thand-io/agent/sdk/constants"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -17,7 +18,7 @@ func TestAPIConfigurationHandlerPrefersRequestOriginInServerMode(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 
 	cfg := config.DefaultConfig()
-	cfg.SetMode(config.ModeServer)
+	cfg.SetMode(sdkConstants.ModeServer)
 	require.NoError(t, cfg.SetLoginServer("http://localhost:5225"))
 
 	server := NewServer(cfg)

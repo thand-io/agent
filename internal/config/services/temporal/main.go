@@ -12,6 +12,7 @@ import (
 	sdkConstants "github.com/thand-io/agent/sdk/constants"
 	"go.temporal.io/api/workflowservice/v1"
 	"go.temporal.io/sdk/client"
+	"go.temporal.io/sdk/converter"
 	"go.temporal.io/sdk/worker"
 	"go.temporal.io/sdk/workflow"
 )
@@ -29,6 +30,10 @@ type TemporalClient struct {
 	workers    map[string]worker.Worker
 	identities []string
 	vault      models.VaultImpl
+
+	// payloadCodec signs and verifies every payload. Set it with
+	// SetPayloadSigningSecret before Initialize.
+	payloadCodec *PayloadSigningCodec
 
 	mu             sync.Mutex
 	readyCh        chan struct{}
@@ -96,6 +101,38 @@ func (a *TemporalClient) workerOptionsForIdentity(identity string, buildID strin
 	return workerOptions
 }
 
+// SetPayloadSigningSecret enables payload signing with a key derived from the
+// server secret. Every process that starts, signals or runs Thand workflows on
+// the namespace must use the same secret. It must be called before Initialize.
+func (a *TemporalClient) SetPayloadSigningSecret(secret string) error {
+	allowUnsigned := a.config != nil && a.config.AllowUnsignedPayloads
+
+	codec, err := NewPayloadSigningCodec(secret, allowUnsigned)
+	if err != nil {
+		return err
+	}
+
+	if allowUnsigned {
+		logrus.Warn("Temporal allow_unsigned_payloads is enabled: unsigned workflow inputs and signals will be accepted. Disable it once older workflows have drained.")
+	}
+
+	a.mu.Lock()
+	a.payloadCodec = codec
+	a.mu.Unlock()
+
+	return nil
+}
+
+// newDataConverter returns the converter used by the client and its workers.
+// With a signing secret set, every payload is signed on write and verified on
+// read.
+func (a *TemporalClient) newDataConverter() converter.DataConverter {
+	if a.payloadCodec == nil {
+		return converter.GetDefaultDataConverter()
+	}
+	return converter.NewCodecDataConverter(converter.GetDefaultDataConverter(), a.payloadCodec)
+}
+
 func (a *TemporalClient) Initialize() error {
 
 	if len(a.identities) == 0 {
@@ -107,6 +144,12 @@ func (a *TemporalClient) Initialize() error {
 		HostPort:  a.GetHostPort(),
 		Namespace: a.GetNamespace(),
 		Identity:  a.identities[0],
+	}
+
+	if a.payloadCodec != nil {
+		clientOptions.DataConverter = a.newDataConverter()
+	} else {
+		logrus.Warn("Temporal payload signing is not configured: workflow inputs and signals will not be verified")
 	}
 
 	// Configure authentication (API key or mTLS)

@@ -49,6 +49,11 @@ type TemporalConfig struct {
 
 	// DisableVersioning disables worker versioning/deployments for testing
 	DisableVersioning bool `mapstructure:"disable_versioning" default:"false"`
+
+	// AllowUnsignedPayloads accepts workflow payloads that carry no signature.
+	// Use it only while draining workflows started before payload signing was
+	// enabled; leaving it on lets anyone with namespace access forge inputs.
+	AllowUnsignedPayloads bool `mapstructure:"allow_unsigned_payloads" default:"false"`
 }
 
 // HasMtlsConfig returns true if any mTLS configuration is present

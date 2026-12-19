@@ -24,7 +24,7 @@ permissions:
   packages: write
 
 env:
-  GO_VERSION: '1.26'
+  GO_VERSION: '1.27'
   GOEXPERIMENT: 'jsonv2'
   MACOS_XCODE_VERSION: 'latest-stable'
   REGISTRY: ghcr.io

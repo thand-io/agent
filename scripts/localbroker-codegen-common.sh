@@ -41,7 +41,7 @@ install_go_codegen_tool() {
         return
     fi
 
-    GOBIN="$LOCALBROKER_CODEGEN_BIN_DIR" GOEXPERIMENT=jsonv2 \
+    GOBIN="$LOCALBROKER_CODEGEN_BIN_DIR" \
         go install "$package_name@$version"
     printf '%s\n' "$version" >"$version_marker"
 }

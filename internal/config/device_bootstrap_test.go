@@ -3,6 +3,7 @@ package config
 import (
 	"context"
 	"encoding/json"
+	sdkConstants "github.com/thand-io/agent/sdk/constants"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -68,7 +69,7 @@ func TestBootstrapDeviceWithLoginServerMergesRemoteProviderDefinitions(t *testin
 	defer loginServer.Close()
 
 	cfg := &Config{
-		mode: ModeAgent,
+		mode: sdkConstants.ModeAgent,
 		Login: models.LoginConfig{
 			Endpoint: &model.Endpoint{
 				EndpointConfig: &model.EndpointConfiguration{
@@ -112,7 +113,7 @@ func TestPublishCurrentAgentRouteUsesCanonicalDeviceIdentity(t *testing.T) {
 	t.Parallel()
 
 	cfg := &Config{
-		mode: ModeAgent,
+		mode: sdkConstants.ModeAgent,
 		Environment: models.EnvironmentConfig{
 			Name:     "workstation-alpha",
 			Hostname: "workstation-alpha.example.test",

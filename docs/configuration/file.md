@@ -250,6 +250,7 @@ External service integrations and configurations.
 | `services.temporal.mtls_cert` | string | - | mTLS certificate content |
 | `services.temporal.mtls_cert_path` | string | - | Path to mTLS certificate file |
 | `services.temporal.disable_versioning` | boolean | `false` | Disable worker versioning |
+| `services.temporal.allow_unsigned_payloads` | boolean | `false` | Accept unsigned workflow payloads (migration only) |
 
 ### Large Language Model (LLM) Configuration
 

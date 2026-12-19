@@ -6,12 +6,13 @@ import (
 	"context"
 	"fmt"
 	"net"
+	"net/netip"
 	"strconv"
 	"strings"
 	"time"
 
-	dockercontainer "github.com/docker/docker/api/types/container"
-	"github.com/docker/go-connections/nat"
+	dockercontainer "github.com/moby/moby/api/types/container"
+	dockernetwork "github.com/moby/moby/api/types/network"
 	"github.com/stretchr/testify/require"
 	"github.com/testcontainers/testcontainers-go"
 	"github.com/testcontainers/testcontainers-go/wait"
@@ -58,9 +59,9 @@ func (infra *TestInfrastructure) startKeycloak(ctx context.Context, realmFilePat
 				"KC_HTTP_PORT":            KeycloakPort,
 			},
 			HostConfigModifier: func(hc *dockercontainer.HostConfig) {
-				hc.PortBindings = nat.PortMap{
-					nat.Port(KeycloakPort + "/tcp"): []nat.PortBinding{
-						{HostIP: "0.0.0.0", HostPort: strconv.Itoa(allocatedPort)},
+				hc.PortBindings = dockernetwork.PortMap{
+					dockernetwork.MustParsePort(KeycloakPort + "/tcp"): []dockernetwork.PortBinding{
+						{HostIP: netip.IPv4Unspecified(), HostPort: strconv.Itoa(allocatedPort)},
 					},
 				}
 			},

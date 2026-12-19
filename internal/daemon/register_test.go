@@ -12,9 +12,12 @@ import (
 	"github.com/serverlessworkflow/sdk-go/v3/model"
 	"github.com/thand-io/agent/internal/config"
 	"github.com/thand-io/agent/internal/models"
+	sdkConstants "github.com/thand-io/agent/sdk/constants"
 )
 
-func TestPostRegisterReturnsConfigurationDefinitions(t *testing.T) {
+// Provider, role and workflow definitions are not returned from /register:
+// provider config carries credentials (see the /register fix on main).
+func TestPostRegisterOmitsConfigurationDefinitions(t *testing.T) {
 	t.Parallel()
 
 	gin.SetMode(gin.TestMode)
@@ -83,14 +86,8 @@ func TestPostRegisterReturnsConfigurationDefinitions(t *testing.T) {
 		t.Fatalf("Unmarshal response: %v", err)
 	}
 
-	if resp.Providers == nil || resp.Providers.Definitions["oauth2-directory"].Provider != "oauth2" {
-		t.Fatalf("response providers missing expected definition: %#v", resp.Providers)
-	}
-	if resp.Roles == nil || resp.Roles.Definitions["viewer"].Name != "Viewer" {
-		t.Fatalf("response roles missing expected definition: %#v", resp.Roles)
-	}
-	if resp.Workflows == nil || resp.Workflows.Definitions["approval"].Name != "Approval" {
-		t.Fatalf("response workflows missing expected definition: %#v", resp.Workflows)
+	if resp.Providers != nil || resp.Roles != nil || resp.Workflows != nil || resp.Services != nil {
+		t.Fatalf("registration response must not include configuration definitions: %#v", resp)
 	}
 }
 
@@ -117,7 +114,7 @@ func TestPostRegisterOmitsDeviceData(t *testing.T) {
 	router.POST("/register", server.postRegister)
 
 	body, err := json.Marshal(config.RegistrationRequest{
-		Mode:       config.ModeAgent,
+		Mode:       sdkConstants.ModeAgent,
 		Identifier: uuid.MustParse(deviceID),
 		Environment: &models.EnvironmentConfig{
 			Name:     "alpha",

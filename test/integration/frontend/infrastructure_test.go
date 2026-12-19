@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"net"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -12,8 +13,8 @@ import (
 	"testing"
 	"time"
 
-	dockercontainer "github.com/docker/docker/api/types/container"
-	"github.com/docker/go-connections/nat"
+	dockercontainer "github.com/moby/moby/api/types/container"
+	dockernetwork "github.com/moby/moby/api/types/network"
 	"github.com/stretchr/testify/require"
 	"github.com/testcontainers/testcontainers-go"
 	"github.com/testcontainers/testcontainers-go/wait"
@@ -260,7 +261,7 @@ func (infra *UITestInfrastructure) startThandServer(t *testing.T, ctx context.Co
 
 	configYAML := fmt.Sprintf(`
 mode: server
-secret: thand-e2e-test-configured
+secret: %s
 login:
   endpoint: %s
   base: /
@@ -283,7 +284,7 @@ roles:
   path: /app/definitions
 workflows:
   path: /app/definitions
-`, infra.ThandEndpoint, ThandServerPort, temporalHost, temporalPort, testinfra.TemporalTestNamespace)
+`, testinfra.ThandTestSecret, infra.ThandEndpoint, ThandServerPort, temporalHost, temporalPort, testinfra.TemporalTestNamespace)
 
 	err = os.WriteFile(filepath.Join(serverConfigDir, "config.yaml"), []byte(configYAML), 0644)
 	require.NoError(t, err, "Failed to write config.yaml")
@@ -346,9 +347,9 @@ workflows:
 		},
 		// Bind to the pre-allocated host port so the URL is deterministic.
 		HostConfigModifier: func(hc *dockercontainer.HostConfig) {
-			hc.PortBindings = nat.PortMap{
-				nat.Port(ThandServerPort + "/tcp"): []nat.PortBinding{
-					{HostIP: "0.0.0.0", HostPort: strconv.Itoa(infra.allocatedHostPort)},
+			hc.PortBindings = dockernetwork.PortMap{
+				dockernetwork.MustParsePort(ThandServerPort + "/tcp"): []dockernetwork.PortBinding{
+					{HostIP: netip.IPv4Unspecified(), HostPort: strconv.Itoa(infra.allocatedHostPort)},
 				},
 			}
 			// Ensure host.docker.internal resolves on Linux Docker (not only Docker Desktop).
