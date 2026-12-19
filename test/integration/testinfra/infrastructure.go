@@ -383,7 +383,7 @@ system.forceSearchAttributesCacheRefreshOnRead:
 			"BIND_ON_IP":               "0.0.0.0",
 			"POSTGRES_USER":            "temporal",
 			"POSTGRES_PWD":             "temporal",
-			"POSTGRES_SEEDS":           postgresIP,
+			"POSTGRES_SEEDS":           postgresIP.String(),
 			"DYNAMIC_CONFIG_FILE_PATH": "/etc/temporal/dynamic_config.yaml",
 		},
 		Files: []testcontainers.ContainerFile{

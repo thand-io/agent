@@ -14,6 +14,7 @@ import (
 	"github.com/sirupsen/logrus"
 	"github.com/thand-io/agent/internal/common"
 	"github.com/thand-io/agent/internal/models"
+	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/exporters/otlp/otlplog/otlploghttp"
 	"go.opentelemetry.io/otel/log"
 	sdklog "go.opentelemetry.io/otel/sdk/log"
@@ -191,18 +192,18 @@ func (t *thandLogger) Shutdown(ctx context.Context) error {
 func emitLogRecord(logger log.Logger, entry *models.LogEntry, sessionUID uuid.UUID) {
 	var record log.Record
 	record.SetTimestamp(entry.Time)
-	record.SetBody(log.StringValue(entry.Message))
+	record.SetBody(attribute.StringValue(entry.Message))
 	record.SetSeverity(logrusToOTelSeverity(entry.Level))
 	// e.g. user_lgoin, system_error etc
 	record.SetEventName("log.record")
 
 	// Add system attributes
 	record.AddAttributes(
-		log.String(LoggerSystemAttributeAgentID, common.GetClientIdentifier().String()),
-		log.String(LoggerSystemAttributeSessionID, sessionUID.String()),
+		attribute.String(LoggerSystemAttributeAgentID, common.GetClientIdentifier().String()),
+		attribute.String(LoggerSystemAttributeSessionID, sessionUID.String()),
 	)
 
-	fields := []log.KeyValue{}
+	fields := []attribute.KeyValue{}
 
 	// Add logrus fields as attributes
 	for key, value := range entry.Data {
@@ -210,24 +211,24 @@ func emitLogRecord(logger log.Logger, entry *models.LogEntry, sessionUID uuid.UU
 		// Detect value and convert accordingly
 		switch v := value.(type) {
 		case error:
-			fields = append(fields, log.String(key, v.Error()))
+			fields = append(fields, attribute.String(key, v.Error()))
 		case string:
-			fields = append(fields, log.String(key, v))
+			fields = append(fields, attribute.String(key, v))
 		case int:
-			fields = append(fields, log.Int(key, v))
+			fields = append(fields, attribute.Int(key, v))
 		case int64:
-			fields = append(fields, log.Int64(key, v))
+			fields = append(fields, attribute.Int64(key, v))
 		case float64:
-			fields = append(fields, log.Float64(key, v))
+			fields = append(fields, attribute.Float64(key, v))
 		case bool:
-			fields = append(fields, log.Bool(key, v))
+			fields = append(fields, attribute.Bool(key, v))
 		default:
-			fields = append(fields, log.String(key, fmt.Sprintf("%v", value)))
+			fields = append(fields, attribute.String(key, fmt.Sprintf("%v", value)))
 		}
 	}
 
 	record.AddAttributes(
-		log.Map(LoggerSystemAttributeFields, fields...),
+		attribute.Map(LoggerSystemAttributeFields, fields...),
 	)
 
 	logger.Emit(context.Background(), record)
