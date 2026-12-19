@@ -188,6 +188,10 @@ func (l *TestCaseLoader) substituteVariables(content []byte) []byte {
 func (l *TestCaseLoader) CreateConfigFromTestCase(tc *TestCase) (*config.Config, error) {
 	cfg := config.DefaultConfig()
 
+	// Every Thand process on the test namespace signs Temporal payloads with a
+	// key derived from its secret, so all of them must share one secret.
+	cfg.Secret = ThandTestSecret
+
 	// Set mode to Server so providers are initialized locally (not via proxy)
 	cfg.SetMode(sdkConstants.ModeServer)
 

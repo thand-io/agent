@@ -23,7 +23,6 @@ import (
 	"github.com/testcontainers/testcontainers-go/modules/localstack"
 	"github.com/testcontainers/testcontainers-go/wait"
 	"github.com/thand-io/agent/internal/common"
-	"github.com/thand-io/agent/internal/config"
 	thandTemporal "github.com/thand-io/agent/internal/config/services/temporal"
 	sdkConstants "github.com/thand-io/agent/sdk/constants"
 	"google.golang.org/grpc"
@@ -45,6 +44,13 @@ import (
 const (
 	// TemporalTestNamespace is the namespace used for Temporal integration tests.
 	TemporalTestNamespace = "thand-test"
+
+	// ThandTestSecret is the server secret for every Thand config in the
+	// integration tests. Temporal payloads are signed with a key derived from
+	// it, so the test client, in-process workers and the containerised server
+	// must all use the same value. It must not be the default secret, or the
+	// server shows its setup page.
+	ThandTestSecret = "thand-e2e-test-configured"
 	// TemporalDefaultPort is the default gRPC port for Temporal server.
 	TemporalDefaultPort = "7233"
 )
@@ -426,9 +432,9 @@ system.forceSearchAttributesCacheRefreshOnRead:
 
 	// Thand signs every Temporal payload with a key derived from the server
 	// secret and rejects unsigned ones. Tests that start or signal workflows
-	// directly must sign with the same secret as the server config the test
-	// cases use (config.DefaultConfig).
-	signingCodec, err := thandTemporal.NewPayloadSigningCodec(config.DefaultConfig().GetSecret(), false)
+	// directly must sign with the same secret as every Thand config in the
+	// tests (ThandTestSecret).
+	signingCodec, err := thandTemporal.NewPayloadSigningCodec(ThandTestSecret, false)
 	require.NoError(infra.t, err, "Failed to create Temporal payload signing codec")
 
 	// Create Temporal client connected to our custom namespace
