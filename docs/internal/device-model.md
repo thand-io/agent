@@ -140,6 +140,7 @@ Future work should cover at least:
 
 ### Strong device identity
 
+- server-signed grants and device-signed attestations: first step prototyped, see [ADR: Signed Grants for Device Work](/internal/adr-signed-grants.html)
 - enrolled device credentials
 - challenge / proof-of-possession registration
 - authenticated binding between device record and live route
