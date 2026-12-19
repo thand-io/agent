@@ -455,7 +455,8 @@ workflows:
 	err = os.WriteFile(filepath.Join(agentConfigDir, "config.yaml"), []byte(configYAML), 0644)
 	require.NoError(t, err, "Failed to write agent config.yaml")
 
-	agentPortBinding := nat.Port(agentPort + "/tcp")
+	agentPortSpec := agentPort + "/tcp"
+	agentPortBinding := dockernetwork.MustParsePort(agentPortSpec)
 	containerFiles := []testcontainers.ContainerFile{
 		{
 			HostFilePath:      agentBinaryPath,
@@ -502,9 +503,9 @@ workflows:
 			},
 		},
 		HostConfigModifier: func(hc *dockercontainer.HostConfig) {
-			hc.PortBindings = nat.PortMap{
-				agentPortBinding: []nat.PortBinding{
-					{HostIP: "0.0.0.0", HostPort: agentPort},
+			hc.PortBindings = dockernetwork.PortMap{
+				agentPortBinding: []dockernetwork.PortBinding{
+					{HostIP: netip.IPv4Unspecified(), HostPort: agentPort},
 				},
 			}
 			hc.ExtraHosts = []string{
@@ -513,7 +514,7 @@ workflows:
 				testinfra.KeycloakSharedHostname + ":host-gateway",
 			}
 		},
-		WaitingFor: wait.ForListeningPort(agentPortBinding).
+		WaitingFor: wait.ForListeningPort(agentPortSpec).
 			WithStartupTimeout(120 * time.Second),
 	}
 
@@ -531,7 +532,7 @@ workflows:
 
 	host, err := container.Host(ctx)
 	require.NoError(t, err, "Failed to get Thand agent host")
-	mappedPort, err := container.MappedPort(ctx, agentPortBinding)
+	mappedPort, err := container.MappedPort(ctx, agentPortSpec)
 	require.NoError(t, err, "Failed to get Thand agent port")
 
 	actualEndpoint := fmt.Sprintf("http://%s:%s", host, mappedPort.Port())
