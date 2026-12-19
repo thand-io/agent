@@ -338,6 +338,10 @@ func (s *Server) setupRoutes(router *gin.Engine) {
 	// Enable hostname detection
 	router.Use(s.SetupMiddleware())
 
+	// Deny by default: in server mode every route registered below needs a
+	// valid session unless it is listed in publicServerRoutes.
+	router.Use(s.RequireSessionMiddleware())
+
 	// Serve the landing page at root
 	router.GET("/", s.getIndexPage)
 
