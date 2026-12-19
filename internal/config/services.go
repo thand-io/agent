@@ -27,11 +27,7 @@ func (c *Config) GetServices() models.ServicesClientImpl {
 func (c *Config) SetupTemporal() error {
 	if c.servicesClient != nil && c.servicesClient.GetTemporal() != nil {
 
-		logrus.Infoln("Setting up temporal services...")
-
-		if !c.IsServer() {
-			return fmt.Errorf("temporal services can only be set up in server mode")
-		}
+		logrus.Infoln("Setting up temporal workflows and activities...")
 
 		// Register workflows
 		err := c.registerTemporalWorkflows()
@@ -58,12 +54,19 @@ func (c *Config) StartTemporalWorkers() error {
 		return nil
 	}
 
-	if !c.IsServer() {
-		return nil
-	}
-
 	if err := c.servicesClient.GetTemporal().StartWorkers(); err != nil {
 		return fmt.Errorf("starting temporal workers: %w", err)
+	}
+
+	// Start the long-running per-system server/agent workflow only after
+	// workers are running. When worker versioning is enabled, the pinned
+	// deployment version is only registered with the Temporal server once
+	// the worker has polled the task queue, so submitting a pinned workflow
+	// before that point fails with "Pinned version ... is not present in
+	// task queue". GetClient() on the temporal service blocks until version
+	// registration completes, making this safe.
+	if err := c.StartSystemWorkflow(); err != nil {
+		return fmt.Errorf("starting system workflow: %w", err)
 	}
 
 	return nil

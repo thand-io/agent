@@ -1,9 +1,12 @@
 package models
 
 import (
+	"encoding/json"
 	"fmt"
 	"slices"
 	"strings"
+
+	sdkConstants "github.com/thand-io/agent/sdk/constants"
 )
 
 type ProviderCapability string
@@ -122,7 +125,23 @@ type WebhookConfiguration = ProviderConfiguration
 type ProvisioningConfiguration = ProviderConfiguration
 
 type ProviderConfiguration struct {
-	Enabled bool `json:"enabled,omitempty"`
+	Enabled bool              `json:"enabled,omitempty"`
+	Runtime sdkConstants.Mode `json:"mode,omitempty"`
+}
+
+// UnmarshalJSON defaults an omitted or empty runtime mode to server, so a
+// capability only runs on an agent when it says so.
+func (dc *ProviderConfiguration) UnmarshalJSON(data []byte) error {
+	type plain ProviderConfiguration
+	var decoded plain
+	if err := json.Unmarshal(data, &decoded); err != nil {
+		return err
+	}
+	if len(decoded.Runtime) == 0 {
+		decoded.Runtime = sdkConstants.ModeServer
+	}
+	*dc = ProviderConfiguration(decoded)
+	return nil
 }
 
 type ProviderConfigurationImpl interface {
@@ -456,6 +475,7 @@ func NewSynchronizableCapability() *SynchronizableConfiguration {
 func NewCapability() *ProviderConfiguration {
 	return &ProviderConfiguration{
 		Enabled: true,
+		Runtime: sdkConstants.ModeServer,
 	}
 }
 

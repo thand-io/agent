@@ -3,14 +3,11 @@ package local
 import (
 	"context"
 	"errors"
-	"fmt"
-	"time"
 
 	"github.com/thand-io/agent/internal/localbroker"
 	"github.com/thand-io/agent/internal/models"
-	sdkWorkflowsRunner "github.com/thand-io/agent/sdk/workflows/runner"
+	sdkConstants "github.com/thand-io/agent/sdk/constants"
 	"go.temporal.io/sdk/temporal"
-	"go.temporal.io/sdk/workflow"
 )
 
 const (
@@ -22,54 +19,11 @@ type localProviderActivities struct {
 	provider *localProvider
 }
 
-func (p *localProvider) RegisterActivities() any {
+func (p *localProvider) RegisterActivities(runtime sdkConstants.Mode) any {
 	return &localProviderActivities{provider: p}
 }
 
-func (p *localProvider) authorizeRoleTemporal(
-	wfCtx workflow.Context,
-	req *models.AuthorizeRoleRequest,
-) (*models.AuthorizeRoleResponse, error) {
-	ao := workflow.ActivityOptions{
-		StartToCloseTimeout: 10 * time.Minute,
-		RetryPolicy:         sdkWorkflowsRunner.DefaultRetryPolicy,
-	}
-	wfCtx = workflow.WithActivityOptions(wfCtx, ao)
-
-	var resp models.AuthorizeRoleResponse
-	if err := workflow.ExecuteActivity(
-		wfCtx,
-		models.CreateTemporalProviderWorkflowName(p.GetIdentifier(), AuthorizeRoleActivityName),
-		req,
-	).Get(wfCtx, &resp); err != nil {
-		return nil, fmt.Errorf("%s activity failed: %w", AuthorizeRoleActivityName, err)
-	}
-
-	return &resp, nil
-}
-
-func (p *localProvider) revokeRoleTemporal(
-	wfCtx workflow.Context,
-	req *models.RevokeRoleRequest,
-) (*models.RevokeRoleResponse, error) {
-	ao := workflow.ActivityOptions{
-		StartToCloseTimeout: 2 * time.Minute,
-		RetryPolicy:         sdkWorkflowsRunner.DefaultRetryPolicy,
-	}
-	wfCtx = workflow.WithActivityOptions(wfCtx, ao)
-
-	var resp models.RevokeRoleResponse
-	if err := workflow.ExecuteActivity(
-		wfCtx,
-		models.CreateTemporalProviderWorkflowName(p.GetIdentifier(), RevokeRoleActivityName),
-		req,
-	).Get(wfCtx, &resp); err != nil {
-		return nil, fmt.Errorf("%s activity failed: %w", RevokeRoleActivityName, err)
-	}
-
-	return &resp, nil
-}
-
+// Override
 func (a *localProviderActivities) AuthorizeRoleActivity(
 	ctx context.Context,
 	req *models.AuthorizeRoleRequest,
@@ -82,6 +36,7 @@ func (a *localProviderActivities) AuthorizeRoleActivity(
 	return resp, nil
 }
 
+// Override
 func (a *localProviderActivities) RevokeRoleActivity(
 	ctx context.Context,
 	req *models.RevokeRoleRequest,
