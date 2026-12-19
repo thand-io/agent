@@ -166,9 +166,62 @@ devices:
 - authorize waits for the device for a bounded window
 - on macOS, revoke and expiry are enforced locally by the broker even if the agent disconnects
 
+## Signed Grants
+
+Routing a request to a device's task queue does not prove the request was approved: anyone with Temporal namespace credentials can poll a queue or start workflows. Signed grants let the device check for itself. The design is in [ADR: Signed Grants for Device Work](/internal/adr-signed-grants.html).
+
+- The server signs a grant for each device entry when it builds the execution plan, after approvals. The grant names the workflow, plan entry (the broker `grant_id`), provider, device, identity, a digest of the exact request, and a time window.
+- The device verifies the grant before it calls the broker: signature, this device, this request, the window, and that no other workflow execution has used it. A failed check is a non-retryable `GrantDenied` error and an audit log line (`event=grant.denied`).
+- The device signs an attestation of what it did with its own key. If the device definition has a `public_key`, the server only accepts results that carry a valid attestation.
+
+Setup:
+
+1. On the server, create a signing key and point the server at it:
+
+   ```bash
+   openssl genpkey -algorithm ed25519 -out grant-signing.pem
+   openssl pkey -in grant-signing.pem -pubout   # the public key for devices
+   ```
+
+   ```yaml
+   services:
+     temporal:
+       grants:
+         signing_key_file: "/etc/thand/grant-signing.pem"
+   ```
+
+2. On each device, pin the server's public key:
+
+   ```yaml
+   services:
+     temporal:
+       grants:
+         trusted_keys:
+           - |
+             -----BEGIN PUBLIC KEY-----
+             ...
+             -----END PUBLIC KEY-----
+   ```
+
+3. Enroll the device's own key: run `thand config device-key` on the device and add the output to its definition on the server:
+
+   ```yaml
+   devices:
+     device-alpha:
+       device_id: "11111111-2222-3333-4444-555555555555"
+       public_key: |
+         -----BEGIN PUBLIC KEY-----
+         ...
+         -----END PUBLIC KEY-----
+   ```
+
+4. Once every server and device is configured, set `grants.required: true` on both. Until then, missing grants and attestations are logged and allowed; a grant or attestation that is present but wrong is always refused. A device with `trusted_keys` set always requires a grant.
+
+Roll out in that order (server key, then devices, then `required`), so no device starts requiring grants before the server issues them.
+
 ## Security Notes
 
-The current generated `device_id` is enough for routing and local development, but it is not yet a cryptographically enrolled device identity.
+The current generated `device_id` is enough for routing and local development, but it is not yet a cryptographically enrolled device identity. Signed grants and device attestations (above) add a server-to-device and device-to-server check on top of it; the device key is enrolled by an operator, not yet by an automated proof-of-possession flow.
 
 The macOS privilege broker improves local trust boundaries, but it does not replace future enrolled device identity.
 
