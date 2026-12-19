@@ -154,6 +154,8 @@ func newServerModeRouter(t *testing.T) (*Server, *gin.Engine) {
 		[]string{ThandCookieName, ThandLegacyCookieName},
 		server.getSessionStore(server.Config.GetSecret()),
 	))
+	// Turn on optional route groups so they are checked too.
+	enableTestOpAMP(t, server, nil)
 	server.setupRoutes(router)
 
 	return server, router

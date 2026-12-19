@@ -91,6 +91,20 @@ logging:
   format: "json" # json, text
   output: "stdout" # stdout, stderr, file path
 
+# Fleet management of local agents over OpAMP (off by default).
+# See docs/configuration/opamp.md.
+# opamp:
+#   enabled: true
+#   # Server mode: every message to agents is signed with this key.
+#   signing_key_file: "/etc/thand/opamp/signing.key"
+#   signing_chain_file: "/etc/thand/opamp/signing-chain.pem"
+#   admins: ["security@example.com"]
+#   policy:
+#     log_level: "info"
+#     minimum_version: "1.4.0"
+#   # Agent mode: the root the server's signing chain must lead to.
+#   trust_anchor_file: "/etc/thand/opamp-root.pem"
+
 providers:
   # Define your providers here
   # url: "https://api.example.com/providers.yaml"

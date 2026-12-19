@@ -33,6 +33,7 @@ import (
 	"github.com/gin-contrib/sessions"
 	"github.com/gin-gonic/gin"
 	"github.com/goccy/go-yaml"
+	opampserver "github.com/open-telemetry/opamp-go/server"
 	"github.com/sirupsen/logrus"
 	swaggerFiles "github.com/swaggo/files"
 	ginSwagger "github.com/swaggo/gin-swagger"
@@ -41,6 +42,7 @@ import (
 	"github.com/thand-io/agent/internal/common"
 	"github.com/thand-io/agent/internal/config"
 	"github.com/thand-io/agent/internal/models"
+	"github.com/thand-io/agent/internal/opamp"
 	"github.com/thand-io/agent/internal/workflows/manager"
 	sdkConstants "github.com/thand-io/agent/sdk/constants"
 	"go.temporal.io/api/workflowservice/v1"
@@ -103,6 +105,19 @@ type Server struct {
 	TotalRequests   int64
 	ElevateRequests int64
 	server          *http.Server
+
+	// OpAMP fleet endpoint (server mode, when enabled)
+	opamp            *opamp.Server
+	opampHandler     http.HandlerFunc
+	opampConnContext opampserver.ConnContext
+
+	stopHooks []func()
+}
+
+// AddStopHook registers a function that Stop runs before shutting down the
+// HTTP server.
+func (s *Server) AddStopHook(hook func()) {
+	s.stopHooks = append(s.stopHooks, hook)
 }
 
 func (s *Server) GetConfig() *config.Config {
@@ -238,6 +253,11 @@ func (s *Server) Start() error {
 	// Set HTML template engine
 	router.SetHTMLTemplate(s.TemplateEngine)
 
+	// OpAMP fleet endpoint, before routes so they can be registered
+	if err := s.setupOpAMP(); err != nil {
+		return err
+	}
+
 	// Setup routes
 	s.setupRoutes(router)
 
@@ -251,6 +271,12 @@ func (s *Server) Start() error {
 		ReadTimeout:  s.Config.Server.Limits.ReadTimeout,
 		WriteTimeout: s.Config.Server.Limits.WriteTimeout,
 		IdleTimeout:  s.Config.Server.Limits.IdleTimeout,
+	}
+
+	// The OpAMP plain-HTTP transport finds its connection through the
+	// request context.
+	if s.opampConnContext != nil {
+		server.ConnContext = s.opampConnContext
 	}
 
 	// Store server reference for shutdown
@@ -282,6 +308,11 @@ func (s *Server) Start() error {
 }
 
 func (s *Server) Stop() {
+	for _, hook := range s.stopHooks {
+		hook()
+	}
+	s.stopOpAMP()
+
 	if s.server == nil {
 		logrus.Warning("Server is not running")
 		return
@@ -489,6 +520,13 @@ func (s *Server) setupRoutes(router *gin.Engine) {
 
 			// Sync endpoints
 			api.GET("/sync", s.getSync)
+
+			// OpAMP fleet management of local agents
+			if s.opamp != nil {
+				api.GET("/opamp", s.handleOpAMP)
+				api.POST("/opamp", s.handleOpAMP)
+				api.GET("/fleet/agents", s.getFleetAgents)
+			}
 
 			api.GET("/auth/request/:provider", s.getAuthRequest)
 			api.GET("/auth/callback/:provider", s.getAuthCallback)   // OAuth2 callbacks
