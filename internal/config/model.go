@@ -43,6 +43,9 @@ type Config struct {
 	// and you want to use https://www.thand.io hosted services
 	Thand models.ThandConfig `mapstructure:"thand"`
 
+	// Fleet management of local agents over OpAMP
+	OpAMP models.OpAMPConfig `mapstructure:"opamp"`
+
 	// Internal mode of operation
 	mode   sdkConstants.Mode
 	logger thandLogger
