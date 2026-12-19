@@ -424,6 +424,16 @@ func (e *localClient) ReloadTemporal() error {
 		e.vault,
 		identities...,
 	)
+
+	// Sign every workflow input and signal with a key derived from the server
+	// secret, so that namespace credentials alone cannot drive a workflow.
+	if err := temporalService.SetPayloadSigningSecret(e.config.GetSecret()); err != nil {
+		if e.config.IsServer() {
+			return fmt.Errorf("configuring temporal payload signing: %w", err)
+		}
+		logrus.WithError(err).Warn("Temporal payload signing not configured")
+	}
+
 	if err := temporalService.Initialize(); err != nil {
 		logrus.Errorf("Error initializing temporal: %v", err)
 		return err
