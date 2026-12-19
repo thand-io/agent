@@ -23,6 +23,8 @@ import (
 	"github.com/testcontainers/testcontainers-go/modules/localstack"
 	"github.com/testcontainers/testcontainers-go/wait"
 	"github.com/thand-io/agent/internal/common"
+	"github.com/thand-io/agent/internal/config"
+	thandTemporal "github.com/thand-io/agent/internal/config/services/temporal"
 	sdkConstants "github.com/thand-io/agent/sdk/constants"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
@@ -36,6 +38,7 @@ import (
 	"go.temporal.io/api/serviceerror"
 	"go.temporal.io/api/workflowservice/v1"
 	"go.temporal.io/sdk/client"
+	"go.temporal.io/sdk/converter"
 	"google.golang.org/protobuf/encoding/protojson"
 )
 
@@ -421,10 +424,21 @@ system.forceSearchAttributesCacheRefreshOnRead:
 	// Register the test namespace with custom search attributes
 	infra.registerNamespaceWithSearchAttributes(ctx)
 
+	// Thand signs every Temporal payload with a key derived from the server
+	// secret and rejects unsigned ones. Tests that start or signal workflows
+	// directly must sign with the same secret as the server config the test
+	// cases use (config.DefaultConfig).
+	signingCodec, err := thandTemporal.NewPayloadSigningCodec(config.DefaultConfig().GetSecret(), false)
+	require.NoError(infra.t, err, "Failed to create Temporal payload signing codec")
+
 	// Create Temporal client connected to our custom namespace
 	c, err := client.Dial(client.Options{
 		HostPort:  infra.TemporalEndpoint,
 		Namespace: TemporalTestNamespace,
+		DataConverter: converter.NewCodecDataConverter(
+			converter.GetDefaultDataConverter(),
+			signingCodec,
+		),
 	})
 	require.NoError(infra.t, err, "Failed to create Temporal client")
 
