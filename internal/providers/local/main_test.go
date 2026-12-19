@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/thand-io/agent/internal/grants"
 	"github.com/thand-io/agent/internal/localbroker"
 	"github.com/thand-io/agent/internal/models"
 	"github.com/thand-io/agent/internal/testing/temporaltest"
@@ -945,6 +946,8 @@ func newTestLocalProvider(t *testing.T, goos, tempDir string) *localProvider {
 	}
 
 	provider.goos = func() string { return goos }
+	provider.deviceID = func() string { return "device-alpha" }
+	provider.grants = &grants.Runtime{}
 	provider.lookupUser = func(username string) (*user.User, error) {
 		return &user.User{Username: username, Uid: "1000"}, nil
 	}

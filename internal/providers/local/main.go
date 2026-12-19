@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/sirupsen/logrus"
+	"github.com/thand-io/agent/internal/grants"
 	"github.com/thand-io/agent/internal/localbroker"
 	"github.com/thand-io/agent/internal/models"
 	"github.com/thand-io/agent/internal/providers"
@@ -89,6 +90,11 @@ type localProvider struct {
 
 	enforcer     localElevationEnforcer
 	brokerClient localbroker.Client
+
+	// grants overrides the process-wide grant runtime (tests).
+	grants *grants.Runtime
+	// deviceID overrides this machine's device ID (tests).
+	deviceID func() string
 }
 
 type sudoersEnforcer struct {
@@ -445,6 +451,7 @@ func (p *localProvider) authorizeDarwinTimed(
 		Duration:         *req.Duration,
 		DeniedUsernames:  append([]string(nil), meta.DeniedUsernames...),
 		AllowedUIDRanges: append([]string(nil), meta.AllowedUIDRanges...),
+		RequestExpiresAt: brokerRequestDeadline(ctx),
 	}
 
 	logrus.WithFields(logrus.Fields{
