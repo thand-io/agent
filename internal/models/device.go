@@ -39,6 +39,12 @@ type Device struct {
 	// LocalElevation is device-local policy layered on top of the generic
 	// device substrate. The policy itself lives in device_local_elevation.go.
 	LocalElevation *DeviceLocalElevationPolicy `json:"local_elevation,omitempty" yaml:"local_elevation,omitempty" mapstructure:"local_elevation"`
+
+	// PublicKey is the device's enrolled attestation key (PEM or base64
+	// Ed25519), as printed by `thand config device-key` on the device. When
+	// set, the server only accepts results for this device that are signed
+	// with it.
+	PublicKey string `json:"public_key,omitempty" yaml:"public_key,omitempty" mapstructure:"public_key"`
 }
 
 type DeviceConnectionState struct {

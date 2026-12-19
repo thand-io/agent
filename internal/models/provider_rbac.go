@@ -13,6 +13,7 @@ import (
 
 	"github.com/blevesearch/bleve/v2"
 	"github.com/sirupsen/logrus"
+	"github.com/thand-io/agent/internal/grants"
 )
 
 type AuthorizeRoleRequest struct {
@@ -21,6 +22,9 @@ type AuthorizeRoleRequest struct {
 	Role     *CompositeRole  `json:"role,omitempty"`
 	Duration *time.Duration  `json:"duration,omitempty"` // Optional duration for temporary access
 	Metadata map[string]any  `json:"metadata,omitempty"` // Provider-specific workflow metadata
+	// Grant is the server-signed authorization for device-targeted work. The
+	// device verifies it before acting; see internal/grants.
+	Grant *grants.Envelope `json:"grant,omitempty"`
 }
 
 func (r *AuthorizeRoleRequest) IsValid() bool {
@@ -75,6 +79,7 @@ func CloneAuthorizeRoleRequest(req *AuthorizeRoleRequest) *AuthorizeRoleRequest 
 	if req.Metadata != nil {
 		clone.Metadata = maps.Clone(req.Metadata)
 	}
+	clone.Grant = req.Grant.Clone()
 
 	return &clone
 }
@@ -118,6 +123,9 @@ type AuthorizeRoleResponse struct {
 	Groups      []string       `json:"groups,omitempty"`      // The groups that were authorized
 	Resources   []string       `json:"resources,omitempty"`   // The resources that were authorized
 	Metadata    map[string]any `json:"metadata,omitempty"`    // Any metadata returned from the provider
+	// Attestation is the device's signed statement of what it did, for
+	// device-targeted work; see internal/grants.
+	Attestation *grants.Envelope `json:"attestation,omitempty"`
 }
 
 type RevokeRoleRequest struct {
@@ -126,6 +134,8 @@ type RevokeRoleRequest struct {
 }
 
 type RevokeRoleResponse struct {
+	// Attestation is the device's signed statement of what it revoked.
+	Attestation *grants.Envelope `json:"attestation,omitempty"`
 }
 
 type SynchronizeTenantsRequest struct {

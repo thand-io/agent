@@ -2,6 +2,7 @@ package services
 
 import (
 	"fmt"
+	"github.com/thand-io/agent/internal/grants"
 	"sync"
 
 	"github.com/sirupsen/logrus"
@@ -439,6 +440,15 @@ func (e *localClient) ReloadTemporal() error {
 		logrus.WithError(err).Warn("Temporal payload signing not configured")
 	}
 
+	// Signed grants for device-targeted work. Servers load the signing key;
+	// agents and clients load the trusted server keys and their device key.
+	grantRuntime, err := grants.BuildRuntime(temporalConfig.Grants, e.config.IsServer())
+	if err != nil {
+		return fmt.Errorf("configuring signed grants: %w", err)
+	}
+	grants.SetRuntime(grantRuntime)
+	logGrantRuntime(grantRuntime, e.config.IsServer())
+
 	if err := temporalService.Initialize(); err != nil {
 		logrus.Errorf("Error initializing temporal: %v", err)
 		return err
@@ -449,4 +459,22 @@ func (e *localClient) ReloadTemporal() error {
 	e.mu.Unlock()
 
 	return nil
+}
+
+func logGrantRuntime(rt *grants.Runtime, server bool) {
+	fields := logrus.Fields{"required": rt.Required}
+	switch {
+	case server && rt.Signer != nil:
+		fields["key_id"] = rt.Signer.KeyID()
+		logrus.WithFields(fields).Info("Signed grants enabled: device work will carry server-signed grants")
+	case server:
+		logrus.WithFields(fields).Warn("No grant signing key configured: devices cannot verify that device work was approved")
+	case rt.Verifier != nil:
+		if rt.DeviceKey != nil {
+			fields["device_key_id"] = rt.DeviceKey.KeyID()
+		}
+		logrus.WithFields(fields).Info("Signed grants enabled: device work must carry a valid server-signed grant")
+	default:
+		logrus.WithFields(fields).Warn("No trusted grant keys configured: device work is not checked for a server-signed grant")
+	}
 }

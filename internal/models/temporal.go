@@ -3,6 +3,8 @@ package models
 import (
 	"time"
 
+	"github.com/thand-io/agent/internal/grants"
+
 	"go.temporal.io/sdk/client"
 	"go.temporal.io/sdk/worker"
 )
@@ -54,6 +56,9 @@ type TemporalConfig struct {
 	// Use it only while draining workflows started before payload signing was
 	// enabled; leaving it on lets anyone with namespace access forge inputs.
 	AllowUnsignedPayloads bool `mapstructure:"allow_unsigned_payloads" default:"false"`
+
+	// Grants configures server-signed grants for device-targeted work.
+	Grants grants.Config `mapstructure:"grants"`
 }
 
 // HasMtlsConfig returns true if any mTLS configuration is present

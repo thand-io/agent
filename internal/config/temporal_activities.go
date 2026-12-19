@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/thand-io/agent/internal/grants"
 	"strings"
 
 	"github.com/serverlessworkflow/sdk-go/v3/model"
@@ -18,6 +19,15 @@ import (
 type thandActivities struct {
 	config                 *Config
 	lookupDeviceDefinition func(ctx context.Context, deviceID string) (*models.Device, error)
+	// grants overrides the process-wide grant runtime in tests.
+	grants *grants.Runtime
+}
+
+func (t *thandActivities) grantRuntime() *grants.Runtime {
+	if t.grants != nil {
+		return t.grants
+	}
+	return grants.CurrentRuntime()
 }
 
 // PatchProviderUpstreamDummy is a no-op activity for thand server/agents that are not
@@ -120,14 +130,19 @@ func (t *thandActivities) BuildExecutionPlan(
 		)
 	}
 
+	lookupDevice := func(deviceID string) (*models.Device, error) {
+		if t.lookupDeviceDefinition != nil {
+			return t.lookupDeviceDefinition(ctx, deviceID)
+		}
+		return t.config.querySharedDeviceDefinition(ctx, deviceID)
+	}
+
 	plan, err := BuildExecutionPlanWithOptions(t.config, req.WorkflowID, req.ElevateRequest, executionPlanBuildOptions{
-		LookupDeviceDefinition: func(deviceID string) (*models.Device, error) {
-			if t.lookupDeviceDefinition != nil {
-				return t.lookupDeviceDefinition(ctx, deviceID)
-			}
-			return t.config.querySharedDeviceDefinition(ctx, deviceID)
-		},
+		LookupDeviceDefinition: lookupDevice,
 	})
+	if err == nil {
+		err = attachExecutionPlanGrants(t.grantRuntime(), req.WorkflowID, plan, lookupDevice)
+	}
 	if err == nil {
 		return plan, nil
 	}

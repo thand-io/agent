@@ -14,6 +14,9 @@ type ExecutionPlanEntry struct {
 	ProviderName     string                `json:"provider_name,omitempty"`
 	DeviceID         string                `json:"device_id,omitempty"`
 	AuthorizeRequest *AuthorizeRoleRequest `json:"authorize_request,omitempty"`
+	// DevicePublicKey is the enrolled device key recorded at planning time,
+	// so the workflow can verify device attestations from history alone.
+	DevicePublicKey string `json:"device_public_key,omitempty"`
 }
 
 type ExecutionPlanRequest struct {
@@ -60,6 +63,7 @@ func CloneExecutionPlan(plan *ExecutionPlan) *ExecutionPlan {
 			ProviderName:     entry.ProviderName,
 			DeviceID:         entry.DeviceID,
 			AuthorizeRequest: CloneAuthorizeRoleRequest(entry.AuthorizeRequest),
+			DevicePublicKey:  entry.DevicePublicKey,
 		})
 	}
 
