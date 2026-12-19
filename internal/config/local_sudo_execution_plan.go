@@ -86,12 +86,11 @@ func buildLocalSudoRequestMetadata(
 		identity, err = cfg.GetIdentity(identityID)
 	}
 	if err != nil || identity == nil {
-		identity = &models.Identity{
-			ID: identityID,
-			User: &models.User{
-				Email: identityID,
-			},
-		}
+		// Fail closed: an identity no identity provider knows must not be
+		// promoted to an email address, or anyone who can name an identity in
+		// a request could match another person's email account mapping. The
+		// one exception is the authenticated requester asking for themselves.
+		identity = unresolvedLocalSudoIdentity(identityID, elevateRequest.User)
 	}
 
 	localUsername, err := device.LocalElevation.ResolveLocalUsername(identityID, identity)
@@ -104,4 +103,18 @@ func buildLocalSudoRequestMetadata(
 	meta.DeniedUsernames = append([]string(nil), device.LocalElevation.DeniedUsernames...)
 	meta.AllowedUIDRanges = append([]string(nil), device.LocalElevation.AllowedUIDRanges...)
 	return meta, nil
+}
+
+// unresolvedLocalSudoIdentity is the identity used for account mapping when
+// no identity provider resolves identityID. Only the authenticated requester
+// keeps their email; anyone else can match an explicit `identity:` mapping
+// only.
+func unresolvedLocalSudoIdentity(identityID string, requester *models.User) *models.Identity {
+	trimmed := strings.TrimSpace(identityID)
+	if requester != nil && trimmed != "" {
+		if strings.EqualFold(strings.TrimSpace(requester.Email), trimmed) {
+			return &models.Identity{ID: trimmed, User: requester}
+		}
+	}
+	return &models.Identity{ID: trimmed}
 }

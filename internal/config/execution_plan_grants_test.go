@@ -52,8 +52,31 @@ func grantTestPlanRequest() models.ExecutionPlanRequest {
 				Identities: []string{"user@example.com"},
 				Metadata:   models.LocalSudoRequestMetadata{Mode: models.LocalSudoModeTimed}.AsMap(),
 			},
+			User: &models.User{Email: "user@example.com"},
 		},
 	}
+}
+
+func TestLocalSudoPlanningDoesNotMapUnresolvedIdentitiesByEmail(t *testing.T) {
+	t.Parallel()
+
+	activities := newGrantTestActivities(t, &grants.Runtime{}, "")
+
+	// The requester names someone else's email as the identity. No identity
+	// provider resolves it, so it must not match that person's email mapping.
+	req := grantTestPlanRequest()
+	req.ElevateRequest.User = &models.User{Email: "mallory@example.com"}
+	_, err := activities.BuildExecutionPlan(context.Background(), req)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "not eligible for local sudo")
+
+	// Asking for yourself still works with an email mapping.
+	req = grantTestPlanRequest()
+	plan, err := activities.BuildExecutionPlan(context.Background(), req)
+	require.NoError(t, err)
+	meta, err := models.DecodeLocalSudoRequestMetadata(plan.Entries[0].AuthorizeRequest.Metadata)
+	require.NoError(t, err)
+	assert.Equal(t, "workstation-user", meta.LocalUsername)
 }
 
 func newGrantTestKeys(t *testing.T) (*grants.Signer, string) {

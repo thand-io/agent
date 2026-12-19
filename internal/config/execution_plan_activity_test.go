@@ -90,6 +90,7 @@ func TestBuildExecutionPlanActivityUsesSharedDeviceDefinitionsForLocalSudo(t *te
 					Mode: models.LocalSudoModeTimed,
 				}.AsMap(),
 			},
+			User: &models.User{Email: "user@example.com"},
 		},
 	})
 	require.NoError(t, err)
