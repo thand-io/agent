@@ -219,7 +219,7 @@ func (infra *UITestInfrastructure) startThandServer(t *testing.T, ctx context.Co
 
 	configYAML := fmt.Sprintf(`
 mode: server
-secret: thand-e2e-test-configured
+secret: %s
 login:
   endpoint: %s
   base: /
@@ -242,7 +242,7 @@ roles:
   path: /app/definitions
 workflows:
   path: /app/definitions
-`, infra.ThandEndpoint, ThandServerPort, temporalHost, temporalPort, testinfra.TemporalTestNamespace)
+`, testinfra.ThandTestSecret, infra.ThandEndpoint, ThandServerPort, temporalHost, temporalPort, testinfra.TemporalTestNamespace)
 
 	err = os.WriteFile(filepath.Join(serverConfigDir, "config.yaml"), []byte(configYAML), 0644)
 	require.NoError(t, err, "Failed to write config.yaml")

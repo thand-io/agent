@@ -507,6 +507,13 @@ Temporal provides durable workflow orchestration for access request workflows, a
 | `services.temporal.port` | integer | `7233` | Temporal server port |
 | `services.temporal.namespace` | string | `default` | Temporal namespace |
 | `services.temporal.disable_versioning` | boolean | `false` | Disable worker versioning for testing |
+| `services.temporal.allow_unsigned_payloads` | boolean | `false` | Accept workflow payloads without a signature. Only for draining workflows started before payload signing; do not leave enabled |
+
+### Payload Signing
+
+In server mode, every payload Thand writes to Temporal (workflow inputs, signals, activity and child workflow arguments) is signed with a key derived from the server `secret`, and every payload it reads is verified. Payloads that are unsigned or carry the wrong signature are rejected, so Temporal namespace credentials on their own cannot start, resume, approve or grant through Thand workflows.
+
+All Thand servers that share a namespace must use the same `secret`. Changing the secret makes in-flight workflows unreadable, so drain them first. Because payloads are wrapped, the Temporal Web UI and CLI show them as binary.
 
 ### Authentication Modes
 
