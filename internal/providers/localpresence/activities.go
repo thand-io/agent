@@ -6,11 +6,16 @@ import (
 
 	"github.com/thand-io/agent/internal/localbroker"
 	"github.com/thand-io/agent/internal/models"
+	sdkConstants "github.com/thand-io/agent/sdk/constants"
 	"go.temporal.io/sdk/temporal"
 )
 
 type localPresenceProviderActivities struct {
 	provider *localPresenceProvider
+}
+
+func (p *localPresenceProvider) RegisterActivities(runtime sdkConstants.Mode) any {
+	return &localPresenceProviderActivities{provider: p}
 }
 
 func (a *localPresenceProviderActivities) CheckLocalPresenceActivity(
@@ -23,6 +28,17 @@ func (a *localPresenceProviderActivities) CheckLocalPresenceActivity(
 	}
 
 	return resp, nil
+}
+
+// SendNotificationActivity is the Temporal activity wrapper around
+// localPresenceProvider.sendNotificationDirect. The exported method name must
+// match models.SendNotificationActivityName so reflection-based registration
+// in the worker locates it.
+func (a *localPresenceProviderActivities) SendNotificationActivity(
+	ctx context.Context,
+	notification models.NotificationRequest,
+) error {
+	return a.provider.sendNotificationDirect(ctx, notification)
 }
 
 func wrapLocalPresenceProviderActivityError(err error) error {
