@@ -48,6 +48,7 @@ type ConfigImpl interface {
 	GetWorkflowFromElevationRequest(elevationRequest *ElevateRequest) (*Workflow, error)
 
 	// Providers
+	GetProviderDefinitions() map[string]ProviderConfig
 	GetProviderByName(name string) (Provider, error)
 	GetProvidersByCapability(capability ...ProviderCapability) map[string]Provider
 	GetProvidersByCapabilityWithUser(user *User, capability ...ProviderCapability) map[string]Provider

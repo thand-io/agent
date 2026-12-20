@@ -447,6 +447,10 @@ func (c *Config) GetProviders() ProviderDefinitionsConfig {
 	return c.Providers
 }
 
+func (c *Config) GetProviderDefinitions() map[string]models.ProviderConfig {
+	return c.Providers.Definitions
+}
+
 func (c *Config) GetProvider(providerName string) (string, models.Provider, error) {
 
 	// Get the first provider by provider name
