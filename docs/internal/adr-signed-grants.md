@@ -81,6 +81,15 @@ Users configure no keys. Keys are swapped when the agent registers with the serv
 - Nothing else can enroll or change a key: not a Temporal signal, workflow or search attribute, and no unauthenticated path. A refused key does not fail registration; the agent just runs without signed grants.
 - The server keeps each record sealed with its encryption service (an AEAD, so a record edited at rest no longer decrypts and is refused), in the configured vault so it is shared across servers and survives restarts. With no shared vault, the sealed records live in the server's own config directory. A store that cannot be read fails closed: it is never treated as "not enrolled".
 
+### The target local account is settled on the server and signed
+
+- Agents publish their human login accounts in their system workflow (`updateLocalAccounts`, read with the `localAccounts` query).
+- The role's `local.accounts` policy (`requester`, a name, or `*`) picks from that list, together with the requester's own pick if the role allows more than one. The grant activity resolves `local_username` before it signs, and refuses when nothing allowed matches. Only the mode, command and pick come from the requester's metadata; `device_id`, `grant_id`, denied names and UID ranges never do.
+- `local_username` is in the signed request digest, so it cannot be swapped on the way.
+- The agent checks the account again on the machine before it calls the broker.
+
+The account list lives in workflow state because it is advisory. Keys do not: workflow state is writable by anyone with namespace credentials, so it is fine for data the agent re-checks, but not for trust anchors. Keys are exchanged only at an authorised registration.
+
 ### Fail closed
 
 - `grants.required: true` makes the server refuse agent work when no live agent was found (closing problem 5 for agent work) or the agent has not enrolled a key, and makes agents refuse work without a grant even before they have pinned the server key.

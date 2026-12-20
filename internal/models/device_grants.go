@@ -28,6 +28,8 @@ type IssueDeviceGrantRequest struct {
 	Action grants.Action `json:"action"`
 	// Provider is the provider identifier the device will check.
 	Provider string `json:"provider"`
+	// ProviderType is the provider's type, such as "local".
+	ProviderType string `json:"provider_type,omitempty"`
 	// Target is the system identifier the routing resolved: the agent's
 	// system workflow ID and task queue. Empty when no live agent was found.
 	Target string `json:"target"`
@@ -64,7 +66,7 @@ type deviceGrant struct {
 func issueDeviceGrant(
 	ctx workflow.Context,
 	action grants.Action,
-	provider string,
+	provider Provider,
 	target string,
 	req *AuthorizeRoleRequest,
 	leaseGrantID string,
@@ -86,7 +88,8 @@ func issueDeviceGrant(
 	var issued IssueDeviceGrantResponse
 	if err := workflow.ExecuteActivity(actx, TemporalIssueDeviceGrantActivityName, IssueDeviceGrantRequest{
 		Action:       action,
-		Provider:     provider,
+		Provider:     provider.GetIdentifier(),
+		ProviderType: provider.GetProvider(),
 		Target:       target,
 		WorkflowID:   workflow.GetInfo(ctx).WorkflowExecution.ID,
 		Request:      req,

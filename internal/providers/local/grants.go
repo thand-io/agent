@@ -81,7 +81,7 @@ func (p *localProvider) checkGrant(
 	responseMetadata map[string]any,
 ) (*grants.Grant, error) {
 	rt := p.grantRuntime()
-	self := p.selfDeviceID()
+	self := p.selfSystemID()
 
 	var requested models.LocalSudoRequestMetadata
 	if req != nil && len(req.Metadata) > 0 {
@@ -137,7 +137,7 @@ func (p *localProvider) checkGrant(
 		logrus.WithFields(logrus.Fields{
 			"action":   action,
 			"grant_id": grantID,
-		}).Warn("Device work carries a signed grant but no trusted grant keys are configured; allowing without verification")
+		}).Warn("Agent work carries a signed grant but this agent has not pinned the server grant key yet; allowing without verification")
 		return nil, nil
 	}
 

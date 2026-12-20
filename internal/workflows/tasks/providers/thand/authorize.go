@@ -184,6 +184,7 @@ func (t *thandTask) executeAuthorization(
 					Role:       elevateRequest.Role,
 					Duration:   &duration,
 					Tenant:     tenantId,
+					Metadata:   elevateRequest.Metadata,
 				}
 
 				authTasks = append(authTasks, authTask{

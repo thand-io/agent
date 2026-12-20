@@ -49,6 +49,16 @@ func (t *thandActivities) IssueDeviceGrant(
 		msg := fmt.Sprintf(format, args...)
 		return temporal.NewNonRetryableApplicationError(msg, DeviceGrantRefusedErrorType, nil)
 	}
+	// Local sudo: settle the target local account first, so it is part of
+	// what gets signed.
+	if req.Action == grants.ActionAuthorize && req.ProviderType == localSudoProviderType {
+		resolved, err := t.resolveLocalSudoRequest(ctx, req)
+		if err != nil {
+			return nil, err
+		}
+		req.Request = resolved
+	}
+
 	resp := &models.IssueDeviceGrantResponse{Request: req.Request}
 
 	target := strings.TrimSpace(req.Target)

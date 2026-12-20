@@ -309,6 +309,9 @@ type WorkflowRoleRequest struct {
 	Identity   string         `json:"identity"`         // User or group identifier
 	Role       *Role          `json:"role"`
 	Duration   *time.Duration `json:"duration,omitempty"` // Optional duration for temporary access
+	// Metadata is the elevate request's provider-specific metadata, such as
+	// the local account picked for local sudo.
+	Metadata map[string]any `json:"metadata,omitempty"`
 }
 
 // IsValid checks if any of the fields are nil
@@ -387,7 +390,7 @@ func CreateProviderAuthorizeRoleWorkflow(provider Provider) func(workflow.Contex
 		var grant *deviceGrant
 		if runtime != sdkConstants.ModeServer {
 			var err error
-			if grant, err = issueDeviceGrant(ctx, grants.ActionAuthorize, provider.GetIdentifier(), target, &authReq, ""); err != nil {
+			if grant, err = issueDeviceGrant(ctx, grants.ActionAuthorize, provider, target, &authReq, ""); err != nil {
 				return nil, err
 			}
 		}
@@ -476,7 +479,7 @@ func CreateProviderRevokeRoleWorkflow(provider Provider) func(workflow.Context, 
 		var grant *deviceGrant
 		if runtime != sdkConstants.ModeServer {
 			var err error
-			if grant, err = issueDeviceGrant(ctx, grants.ActionRevoke, provider.GetIdentifier(), target, revokeReq.AuthorizeRoleRequest, leaseGrantID(req.AuthorizeRoleResponse)); err != nil {
+			if grant, err = issueDeviceGrant(ctx, grants.ActionRevoke, provider, target, revokeReq.AuthorizeRoleRequest, leaseGrantID(req.AuthorizeRoleResponse)); err != nil {
 				return nil, err
 			}
 			revokeReq.AuthorizeRoleRequest = grant.request(revokeReq.AuthorizeRoleRequest)
@@ -561,11 +564,17 @@ func CreateAuthorizeRoleRequest(
 		return nil, fmt.Errorf("failed to get composite role for identity %s: %w", req.Identity, err)
 	}
 
+	var metadata map[string]any
+	if len(req.Metadata) > 0 {
+		metadata = maps.Clone(req.Metadata)
+	}
+
 	return &AuthorizeRoleRequest{
 		Identity: identity,
 		Tenant:   tenant,
 		Role:     compositeRole,
 		Duration: req.Duration,
+		Metadata: metadata,
 	}, nil
 }
 

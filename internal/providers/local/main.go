@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/thand-io/agent/internal/localaccounts"
 	"os"
 	"os/exec"
 	osuser "os/user"
@@ -76,6 +77,7 @@ type localProvider struct {
 	lookPath       func(string) (string, error)
 	runCommand     func(name string, args ...string) (commandResult, error)
 	lookupUser     func(string) (*osuser.User, error)
+	listAccounts   func() ([]localaccounts.Account, error)
 	readFile       func(string) ([]byte, error)
 	readDir        func(string) ([]os.DirEntry, error)
 	goos           func() string
@@ -111,6 +113,7 @@ func (p *localProvider) Initialize(identifier string, provider models.ProviderCo
 	p.lookPath = exec.LookPath
 	p.runCommand = runSystemCommand
 	p.lookupUser = osuser.Lookup
+	p.listAccounts = localaccounts.List
 	p.readFile = os.ReadFile
 	p.readDir = os.ReadDir
 	p.goos = func() string { return runtime.GOOS }
@@ -257,6 +260,9 @@ func (p *localProvider) authorizeUnix(
 ) (*models.AuthorizeRoleResponse, error) {
 	username, err := p.targetUsername(meta)
 	if err != nil {
+		return nil, err
+	}
+	if err := p.requireLocalAccount(username, meta); err != nil {
 		return nil, err
 	}
 
@@ -421,6 +427,28 @@ func localAuthorizeResponse(
 type uidRange struct {
 	Min int
 	Max int
+}
+
+// requireLocalAccount checks, on this machine, that the account the server
+// resolved is one this agent would itself advertise: a human login account
+// that is not denied. The server's choice came from advisory data in
+// Temporal, so the agent does not take it on trust. The broker and
+// validateTargetUsername then apply their own checks as well.
+func (p *localProvider) requireLocalAccount(username string, meta models.LocalSudoRequestMetadata) error {
+	if localaccounts.IsDenied(username, meta.DeniedUsernames) {
+		return fmt.Errorf("local username %q is denied for local sudo", username)
+	}
+	if p.listAccounts == nil {
+		return fmt.Errorf("cannot list local accounts to check %q", username)
+	}
+	accounts, err := p.listAccounts()
+	if err != nil {
+		return fmt.Errorf("listing local accounts to check %q: %w", username, err)
+	}
+	if !localaccounts.Contains(accounts, username) {
+		return fmt.Errorf("local username %q is not a login account on this machine", username)
+	}
+	return nil
 }
 
 func (p *localProvider) targetUsername(meta models.LocalSudoRequestMetadata) (string, error) {

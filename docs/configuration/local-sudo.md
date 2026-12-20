@@ -17,22 +17,7 @@ Local sudo is configured in two parts:
 
 ## Required Configuration
 
-Minimal device policy example:
-
-```yaml
-devices:
-  device-alpha:
-    device_id: "11111111-2222-3333-4444-555555555555"
-    name: "Example Workstation"
-    enabled: true
-    local_elevation:
-      enabled: true
-      accounts:
-        - email: "user@example.com"
-          local_username: "localuser"
-```
-
-Production agents use a generated machine-derived `device_id`. You can print the current machine's value with:
+There are no device definitions. An agent registers its own system workflow under its client identifier (its generated `device_id`, unless `THAND_AGENT_ID` overrides it), and the server routes local sudo to it from there. You can print the machine's ID with:
 
 ```bash
 thand config device-id
@@ -89,72 +74,38 @@ If a workflow uses an approval notifier with `provider: local-presence`, the sam
 
 Workflows can also opt into Thand-managed macOS notifications with `provider: local-notification` in `thand: notify`, approval notifiers, `authorize.with.notifiers`, or `revoke.with.notifiers`. These notifications are routed to the target `device_id` and posted by the signed helper through `UNUserNotificationCenter`. Broker-triggered lease notifications remain enabled separately for now.
 
-## Account Mapping
+## Choosing the Local Account
 
-Per-device account mappings decide which local account receives sudo.
+The local account that receives sudo is decided by the role, from the accounts the agent reports:
 
-You can match by:
+1. When an agent starts, it lists the machine's human login accounts (UID 500+ on macOS, 1000+ on Linux, no `_` system accounts, no `nologin` shells, never `root`, `daemon` or `nobody`) and publishes them in its system workflow.
+2. The role's `local.accounts` says which of them it allows:
+   - `requester`: the requester's own account, matched by their username or the part of their email before `@`. This is the default when a role sets nothing.
+   - an account name, such as `build`;
+   - `*`: any account the agent reports.
+3. If more than one account is allowed, the requester picks one (`thand request sudo --user build`). If exactly one is allowed, it is used.
+4. The server settles the account before it signs the request, so the account is part of the signed grant and cannot be changed on the way. If no allowed account matches, or a pick is not allowed, the request is refused (`LocalAccountUnresolved`). There is no fallback account.
+5. Before it calls the broker, the agent checks the account again on the machine itself: it must be one of its own login accounts and not denied. The macOS broker then applies its own checks.
 
-- `identity`
-- `email`
-- `username`
+The reported list is a convenience, not a trust anchor: anyone with Temporal namespace credentials can write to a system workflow, which is why the agent re-checks the account and the grant pins it.
 
-Example:
+Example role:
 
 ```yaml
-devices:
-  device-alpha:
-    device_id: "11111111-2222-3333-4444-555555555555"
-    enabled: true
-    local_elevation:
-      enabled: true
+roles:
+  local_sudo:
+    name: Local Sudo
+    providers:
+      - local-elevation
+    workflows:
+      - local_sudo_timed_elevation
+    local:
       accounts:
-        - identity: "identity-abc123"
-          local_username: "localuser"
-        - email: "user@example.com"
-          local_username: "localuser"
+        - requester   # your own account on the machine
+        - build       # or the shared build account
 ```
-
-## Allowed Modes
-
-You can restrict a device to specific local-sudo modes.
-
-```yaml
-devices:
-  device-alpha:
-    device_id: "11111111-2222-3333-4444-555555555555"
-    local_elevation:
-      enabled: true
-      allowed_modes:
-        - timed
-        - command
-```
-
-If `allowed_modes` is omitted, both timed and command mode are allowed at the device-policy layer, but the embedded `local_sudo` role still exposes only the timed workflow by default.
 
 On macOS v1, command mode is intentionally disabled while the broker only supports timed sudoers grants.
-
-## Guardrails
-
-You can add guardrails for unsafe local targets.
-
-```yaml
-devices:
-  device-alpha:
-    device_id: "11111111-2222-3333-4444-555555555555"
-    local_elevation:
-      enabled: true
-      denied_usernames:
-        - root
-        - daemon
-        - nobody
-      allowed_uid_ranges:
-        - "1000-60000"
-```
-
-`denied_usernames` blocks sensitive local accounts even if they are mapped accidentally.
-
-`allowed_uid_ranges` constrains requests to human-style local accounts instead of system accounts.
 
 ## Operational Notes
 

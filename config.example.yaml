@@ -113,6 +113,16 @@ providers:
 
 roles:
   # Define your roles here
+  #
+  # Local sudo: local.accounts picks the local account from the ones the
+  # agent reports. "requester" (the default) is the requester's own account,
+  # a name is a fixed account, "*" lets the requester pick any.
+  # local_sudo:
+  #   name: Local Sudo
+  #   providers: [local-elevation]
+  #   workflows: [local_sudo_timed_elevation]
+  #   local:
+  #     accounts: [requester]
 
 workflows:
   # Define your workflows here

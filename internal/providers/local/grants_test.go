@@ -198,6 +198,14 @@ func TestAuthorizeRefusesBadGrants(t *testing.T) {
 			cause: grants.ErrMismatch,
 		},
 		{
+			name: "target account swapped after signing",
+			prepare: func(t *testing.T, f *grantTestFixture, req *models.AuthorizeRoleRequest) {
+				f.sign(t, req, nil)
+				req.Metadata["local_username"] = "operator"
+			},
+			cause: grants.ErrMismatch,
+		},
+		{
 			name: "grant for another device",
 			prepare: func(t *testing.T, f *grantTestFixture, req *models.AuthorizeRoleRequest) {
 				f.sign(t, req, func(g *grants.Grant) { g.DeviceID = "device-beta" })

@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"github.com/thand-io/agent/internal/grants"
+	"github.com/thand-io/agent/internal/localaccounts"
 	"strings"
 
 	"github.com/serverlessworkflow/sdk-go/v3/model"
@@ -18,6 +19,9 @@ type thandActivities struct {
 	config *Config
 	// grants overrides the process-wide grant runtime (tests).
 	grants *grants.Runtime
+	// localAccounts overrides the query for an agent's advertised local
+	// accounts (tests).
+	localAccounts func(ctx context.Context, systemID string) ([]localaccounts.Account, error)
 }
 
 func (t *thandActivities) SignalWorkflow(ctx context.Context,

@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/thand-io/agent/internal/grants"
+	"github.com/thand-io/agent/internal/localaccounts"
 	"github.com/thand-io/agent/internal/models"
 	"go.temporal.io/sdk/temporal"
 )
@@ -175,4 +176,139 @@ func TestIssueDeviceGrantRequiredModes(t *testing.T) {
 			assert.Equal(t, tt.signed, resp.Request.Grant != nil)
 		})
 	}
+}
+
+func localSudoRequestFor(email string, policy []string, metadata map[string]any) *models.AuthorizeRoleRequest {
+	duration := 30 * time.Minute
+	role := models.Role{Name: "Local Sudo", Identifier: models.LocalSudoRoleIdentifier}
+	if policy != nil {
+		role.Local = &models.RoleLocalAccess{Accounts: policy}
+	}
+	return &models.AuthorizeRoleRequest{
+		Identity: &models.Identity{ID: email, User: &models.User{Email: email}},
+		Role:     &models.CompositeRole{Role: role},
+		Duration: &duration,
+		Metadata: metadata,
+	}
+}
+
+func (f *deviceGrantFixture) advertise(accounts ...string) {
+	f.activities.localAccounts = func(_ context.Context, systemID string) ([]localaccounts.Account, error) {
+		if systemID != testSystemID {
+			return nil, errors.New("unexpected system")
+		}
+		out := make([]localaccounts.Account, 0, len(accounts))
+		for i, name := range accounts {
+			out = append(out, localaccounts.Account{Username: name, UID: 501 + i})
+		}
+		return out, nil
+	}
+}
+
+func issueLocalSudo(t *testing.T, f *deviceGrantFixture, req *models.AuthorizeRoleRequest) (*models.IssueDeviceGrantResponse, error) {
+	t.Helper()
+	return f.activities.IssueDeviceGrant(context.Background(), models.IssueDeviceGrantRequest{
+		Action:       grants.ActionAuthorize,
+		Provider:     "local-elevation",
+		ProviderType: "local",
+		Target:       testSystemID,
+		WorkflowID:   "wf-1_authorizeRole_abc",
+		Request:      req,
+	})
+}
+
+func TestIssueDeviceGrantResolvesTheLocalAccountBeforeSigning(t *testing.T) {
+	f := newDeviceGrantFixture(t, false, true)
+	f.advertise("hugh", "alice")
+
+	resp, err := issueLocalSudo(t, f, localSudoRequestFor("hugh@example.com", nil, map[string]any{
+		// Only mode, command and the pick are taken from the requester.
+		"allowed_uid_ranges": []any{"0-0"},
+		"denied_usernames":   []any{},
+		"device_id":          "someone-else",
+		"grant_id":           "chosen-by-requester",
+	}))
+	require.NoError(t, err)
+
+	meta, err := models.DecodeLocalSudoRequestMetadata(resp.Request.Metadata)
+	require.NoError(t, err)
+	assert.Equal(t, "hugh", meta.LocalUsername, "requester policy picks the requester's own account")
+	assert.Equal(t, testSystemID, meta.DeviceID)
+	assert.Empty(t, meta.AllowedUIDRanges)
+	assert.NotEqual(t, "chosen-by-requester", meta.GrantID)
+
+	// The account is inside the signed request digest.
+	verifier, err := grants.NewVerifier(f.server.PublicKey())
+	require.NoError(t, err)
+	digest, err := models.GrantRequestDigest("local-elevation", resp.Request)
+	require.NoError(t, err)
+	_, err = verifier.Verify(resp.Request.Grant, grants.Expectation{
+		Action: grants.ActionAuthorize, GrantID: resp.GrantID, DeviceID: testSystemID,
+		Provider: "local-elevation", RequestDigest: digest, Now: f.now,
+	})
+	require.NoError(t, err)
+
+	swapped := models.CloneAuthorizeRoleRequest(resp.Request)
+	swapped.Metadata = map[string]any{}
+	for k, v := range resp.Request.Metadata {
+		swapped.Metadata[k] = v
+	}
+	swapped.Metadata["local_username"] = "alice"
+	swappedDigest, err := models.GrantRequestDigest("local-elevation", swapped)
+	require.NoError(t, err)
+	_, err = verifier.Verify(resp.Request.Grant, grants.Expectation{
+		Action: grants.ActionAuthorize, GrantID: resp.GrantID, DeviceID: testSystemID,
+		Provider: "local-elevation", RequestDigest: swappedDigest, Now: f.now,
+	})
+	assert.ErrorIs(t, err, grants.ErrMismatch, "a swapped account no longer matches the grant")
+}
+
+func TestIssueDeviceGrantLocalAccountPolicies(t *testing.T) {
+	tests := []struct {
+		name      string
+		policy    []string
+		metadata  map[string]any
+		want      string
+		wantError string
+	}{
+		{name: "fixed account", policy: []string{"build"}, want: "build"},
+		{name: "requester picks from any", policy: []string{"*"}, metadata: map[string]any{"local_username": "alice"}, want: "alice"},
+		{name: "any without a pick fails closed", policy: []string{"*"}, wantError: "pick a local account"},
+		{name: "pick outside the policy fails closed", policy: []string{"requester"}, metadata: map[string]any{"local_username": "alice"}, wantError: "not allowed"},
+		{name: "fixed account the agent lacks fails closed", policy: []string{"ops"}, wantError: "no local account"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			f := newDeviceGrantFixture(t, false, true)
+			f.advertise("hugh", "alice", "build")
+			resp, err := issueLocalSudo(t, f, localSudoRequestFor("hugh@example.com", tt.policy, tt.metadata))
+			if tt.wantError != "" {
+				require.Error(t, err)
+				var appErr *temporal.ApplicationError
+				require.True(t, errors.As(err, &appErr))
+				assert.Equal(t, LocalAccountUnresolvedErrorType, appErr.Type())
+				assert.True(t, appErr.NonRetryable())
+				assert.Contains(t, err.Error(), tt.wantError)
+				return
+			}
+			require.NoError(t, err)
+			meta, err := models.DecodeLocalSudoRequestMetadata(resp.Request.Metadata)
+			require.NoError(t, err)
+			assert.Equal(t, tt.want, meta.LocalUsername)
+		})
+	}
+}
+
+func TestIssueDeviceGrantLocalSudoNeedsALiveAgent(t *testing.T) {
+	f := newDeviceGrantFixture(t, false, true)
+	f.advertise("hugh")
+	_, err := f.activities.IssueDeviceGrant(context.Background(), models.IssueDeviceGrantRequest{
+		Action:       grants.ActionAuthorize,
+		Provider:     "local-elevation",
+		ProviderType: "local",
+		WorkflowID:   "wf-1_authorizeRole_abc",
+		Request:      localSudoRequestFor("hugh@example.com", nil, nil),
+	})
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "no live agent")
 }
