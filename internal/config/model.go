@@ -503,6 +503,9 @@ type RegistrationRequest struct {
 	Identifier  uuid.UUID                 `json:"identifier,omitempty"`
 	Endpoint    string                    `json:"endpoint,omitempty"` // Login server endpoint
 	Origin      string                    `json:"origin,omitempty"`   // Where the agent is running, used for logging and analytics
+	// GrantPublicKey is the agent's attestation key, enrolled for Identifier
+	// when the session user is authorised to enroll agents.
+	GrantPublicKey string `json:"grant_public_key,omitempty"`
 }
 
 type RegistrationResponse struct {
@@ -512,6 +515,11 @@ type RegistrationResponse struct {
 	Roles     *RoleConfig                `json:"roles,omitempty"`
 	Providers *ProviderDefinitionsConfig `json:"providers,omitempty"`
 	Workflows *WorkflowConfig            `json:"workflows,omitempty"`
+	// GrantServerKey is the server's grant public key, for the agent to pin.
+	// Sent only when the agent's key was enrolled.
+	GrantServerKey string `json:"grant_server_key,omitempty"`
+	// GrantEnrollmentError says why the agent's key was not enrolled.
+	GrantEnrollmentError string `json:"grant_enrollment_error,omitempty"`
 }
 
 type PostflightRequest struct {

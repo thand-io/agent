@@ -3,6 +3,7 @@ package config
 import (
 	"context"
 	"fmt"
+	"github.com/thand-io/agent/internal/localaccounts"
 
 	"github.com/sirupsen/logrus"
 	"github.com/thand-io/agent/internal/common"
@@ -200,6 +201,9 @@ func (c *Config) StartSystemWorkflow() error {
 				"updatedIdentities": updatedIdentities,
 			}).Info("updateIdentities completed successfully")
 		}(run.GetID(), run.GetRunID(), agentIdentities)
+
+		// Advertise this machine's local accounts for local sudo.
+		go publishLocalAccounts(temporalClient, run.GetID(), run.GetRunID())
 	}
 
 	return nil
@@ -227,6 +231,13 @@ func (c *Config) registerTemporalActivities() error {
 		thandActivities.LookupSystemIdentifier,
 		activity.RegisterOptions{
 			Name: models.TemporalLookupSystemIdentifierActivityName,
+		},
+	)
+
+	temporalWorker.RegisterActivityWithOptions(
+		thandActivities.IssueDeviceGrant,
+		activity.RegisterOptions{
+			Name: models.TemporalIssueDeviceGrantActivityName,
 		},
 	)
 
@@ -264,4 +275,33 @@ func (c *Config) registerTemporalActivities() error {
 
 	return nil
 
+}
+
+// publishLocalAccounts sends this machine's local accounts to the agent's
+// system workflow, so the server can resolve which account local sudo
+// targets. The data is advisory; the agent re-checks the account it is asked
+// to grant.
+func publishLocalAccounts(temporalClient client.Client, workflowID, runID string) {
+	accounts, err := localaccounts.List()
+	if err != nil {
+		logrus.WithError(err).Debug("Not advertising local accounts")
+		return
+	}
+	ctx := context.Background()
+	handle, err := temporalClient.UpdateWorkflow(ctx, client.UpdateWorkflowOptions{
+		WorkflowID:   workflowID,
+		RunID:        runID,
+		UpdateName:   models.TemporalSystemUpdateLocalAccountsUpdateName,
+		Args:         []any{accounts},
+		WaitForStage: client.WorkflowUpdateStageCompleted,
+	})
+	if err == nil {
+		var count int
+		err = handle.Get(ctx, &count)
+	}
+	if err != nil {
+		logrus.WithError(err).WithField("workflowId", workflowID).Warn("Failed to advertise local accounts")
+		return
+	}
+	logrus.WithFields(logrus.Fields{"workflowId": workflowID, "count": len(accounts)}).Info("Advertised local accounts")
 }

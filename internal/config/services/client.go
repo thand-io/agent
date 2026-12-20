@@ -1,8 +1,13 @@
 package services
 
 import (
+	"errors"
 	"fmt"
+	"path/filepath"
+	"strings"
 	"sync"
+
+	"github.com/thand-io/agent/internal/grants"
 
 	"github.com/sirupsen/logrus"
 	"github.com/thand-io/agent/internal/common"
@@ -407,6 +412,28 @@ func (e *localClient) ReloadTemporal() error {
 		logrus.WithError(err).Warn("Temporal payload signing not configured")
 	}
 
+	// Signed grants for agent work. Servers derive their signing key from
+	// the server secret and keep agent keys enrolled at registration; agents
+	// create their own key and use the server key pinned at registration.
+	var grantRuntime *grants.Runtime
+	var err error
+	if e.config.IsServer() {
+		grantRuntime, err = grants.BuildServerRuntime(temporalConfig.Grants, e.config.GetSecret(), e.agentKeyStore())
+	} else {
+		grantRuntime, err = grants.BuildAgentRuntime(temporalConfig.Grants, "")
+	}
+	if err != nil {
+		return fmt.Errorf("configuring signed grants: %w", err)
+	}
+	if !e.config.IsServer() {
+		// Registration may already have pinned the server key this run.
+		if previous := grants.CurrentRuntime(); previous.Verifier != nil && grantRuntime.Verifier == nil {
+			grantRuntime.Verifier = previous.Verifier
+		}
+	}
+	grants.SetRuntime(grantRuntime)
+	logGrantRuntime(grantRuntime, e.config.IsServer())
+
 	if err := temporalService.Initialize(); err != nil {
 		logrus.Errorf("Error initializing temporal: %v", err)
 		return err
@@ -417,4 +444,92 @@ func (e *localClient) ReloadTemporal() error {
 	e.mu.Unlock()
 
 	return nil
+}
+
+func logGrantRuntime(rt *grants.Runtime, server bool) {
+	fields := logrus.Fields{"required": rt.Required}
+	switch {
+	case server:
+		fields["key_id"] = rt.Signer.KeyID()
+		logrus.WithFields(fields).Info("Signed grants enabled: agent work carries server-signed grants for agents that have registered a key")
+	case rt.Verifier != nil:
+		fields["device_key_id"] = rt.DeviceKey.KeyID()
+		logrus.WithFields(fields).Info("Signed grants enabled: agent work must carry a valid server-signed grant")
+	default:
+		fields["device_key_id"] = rt.DeviceKey.KeyID()
+		logrus.WithFields(fields).Warn("This agent has not pinned the server's grant key yet: it is pinned when the agent registers")
+	}
+}
+
+// agentKeyStore is where the server keeps agent keys enrolled at
+// registration: sealed with the encryption service, in the configured vault,
+// or in the server's state directory when there is no shared vault.
+func (e *localClient) agentKeyStore() grants.AgentKeyStore {
+	sealer := func() grants.Sealer {
+		if enc := e.GetEncryption(); enc != nil {
+			return enc
+		}
+		return nil
+	}
+	if e.hasSharedVault() {
+		return grants.NewSealedAgentKeyStore(sealer, vaultSecretBackend{e}, isSecretNotFound)
+	}
+	dir := filepath.Join(grants.DefaultStateDir(), "agent-keys")
+	logrus.WithField("dir", dir).Info("No shared vault configured: enrolled agent keys are kept on this server")
+	return grants.NewSealedAgentKeyStore(sealer, grants.NewDirSecretBackend(dir), nil)
+}
+
+// hasSharedVault reports whether a vault other than the (unimplemented)
+// local one is configured.
+func (e *localClient) hasSharedVault() bool {
+	servicesConfig := e.config.GetServicesConfig()
+	if servicesConfig == nil {
+		return false
+	}
+	provider := ""
+	if vaultConfig := servicesConfig.GetVaultConfig(); vaultConfig != nil {
+		provider = vaultConfig.GetProvider()
+	}
+	if provider == "" {
+		if environment := e.config.GetEnvironmentConfig(); environment != nil {
+			provider = string(environment.Platform)
+		}
+	}
+	return provider != "" && !strings.EqualFold(provider, "local")
+}
+
+// vaultSecretBackend reads the vault each call, so the store can be built
+// before the vault service starts.
+type vaultSecretBackend struct{ e *localClient }
+
+func (v vaultSecretBackend) GetSecret(key string) ([]byte, error) {
+	vault := v.e.GetVault()
+	if vault == nil {
+		return nil, fmt.Errorf("the vault service is not available")
+	}
+	return vault.GetSecret(key)
+}
+
+func (v vaultSecretBackend) StoreSecret(key string, value []byte) error {
+	vault := v.e.GetVault()
+	if vault == nil {
+		return fmt.Errorf("the vault service is not available")
+	}
+	return vault.StoreSecret(key, value)
+}
+
+// isSecretNotFound recognises the vault providers' "no such secret" errors.
+// Anything else is treated as a failure, so a vault outage never looks like
+// an agent that has not enrolled.
+func isSecretNotFound(err error) bool {
+	if errors.Is(err, grants.ErrSecretNotFound) {
+		return true
+	}
+	msg := strings.ToLower(err.Error())
+	for _, marker := range []string{"resourcenotfound", "not found", "notfound", "secret not found", "does not exist", "404"} {
+		if strings.Contains(msg, marker) {
+			return true
+		}
+	}
+	return false
 }

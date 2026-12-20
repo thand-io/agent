@@ -232,6 +232,9 @@ type Role struct {
 
 	Scopes RoleScopes `json:"scopes"` // scope of who can be assigned this role
 
+	// Local is the policy for local sudo: which local account it may target.
+	Local *RoleLocalAccess `json:"local,omitempty"`
+
 	Enabled bool `json:"enabled" default:"true"` // By default enable the role
 }
 

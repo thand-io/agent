@@ -23,6 +23,7 @@ import (
 
 	"github.com/thand-io/agent/internal/common"
 	"github.com/thand-io/agent/internal/config/environment"
+	"github.com/thand-io/agent/internal/grants"
 	"github.com/thand-io/agent/internal/sessions"
 )
 
@@ -670,14 +671,20 @@ func (c *Config) syncWithEndpoint(loginUrl string, authentication *model.Referen
 		return nil, fmt.Errorf("preflight %s failed with status: %s", loginUrl+"/preflight", preflightRes.Status())
 	}
 
+	// Agents and clients enroll their grant attestation key as part of
+	// registration. The server accepts it only from an authenticated session
+	// whose user may enroll agents, and answers with its own key to pin.
+	grantRuntime, grantKey := c.agentGrantKey()
+
 	reqBody, err := json.Marshal(RegistrationRequest{
-		Mode:        c.GetMode(),
-		Environment: &c.Environment,
-		Version:     version,
-		Commit:      commit,
-		Identifier:  common.GetClientIdentifier(),
-		Endpoint:    c.GetLoginServerUrl(),
-		Origin:      c.GetLocalServerUrl(),
+		Mode:           c.GetMode(),
+		Environment:    &c.Environment,
+		Version:        version,
+		Commit:         commit,
+		Identifier:     common.GetClientIdentifier(),
+		Endpoint:       c.GetLoginServerUrl(),
+		Origin:         c.GetLocalServerUrl(),
+		GrantPublicKey: grantKey,
 	})
 
 	if err != nil {
@@ -720,6 +727,8 @@ func (c *Config) syncWithEndpoint(loginUrl string, authentication *model.Referen
 	}
 
 	logrus.Infoln("Successfully registered with login server")
+
+	c.pinServerGrantKey(grantRuntime, registrationResponse.GrantServerKey, registrationResponse.GrantEnrollmentError)
 
 	// Setup OpenTelemetry remote logging if endpoint is provided
 	if registrationResponse.Logging != nil {
@@ -883,4 +892,61 @@ func GetModuleBuildInfo() (string, string, bool) {
 		return version, gitCommit, true
 	}
 	return "", "", false
+}
+
+// agentGrantKey returns this agent's grant runtime and attestation public
+// key, creating the key on first use. Servers send no key.
+func (c *Config) agentGrantKey() (*grants.Runtime, string) {
+	if c.IsServer() {
+		return nil, ""
+	}
+	rt := grants.CurrentRuntime()
+	if rt.DeviceKey == nil {
+		var grantsConfig grants.Config
+		if services := c.GetServicesConfig(); services != nil && services.Temporal != nil {
+			grantsConfig = services.Temporal.Grants
+		}
+		built, err := grants.BuildAgentRuntime(grantsConfig, "")
+		if err != nil {
+			logrus.WithError(err).Warn("Could not load this agent's grant key; registering without it")
+			return nil, ""
+		}
+		rt = built
+	}
+	key, err := rt.AgentPublicKey()
+	if err != nil {
+		logrus.WithError(err).Warn("Could not read this agent's grant key; registering without it")
+		return nil, ""
+	}
+	return rt, key
+}
+
+// pinServerGrantKey pins the server's grant key from a registration response
+// and starts verifying grants with it.
+func (c *Config) pinServerGrantKey(rt *grants.Runtime, serverKey string, enrollmentError string) {
+	if rt == nil {
+		return
+	}
+	if enrollmentError != "" {
+		logrus.WithField("reason", enrollmentError).Warn("The server did not enroll this agent's grant key: privileged agent work will not carry signed grants")
+		return
+	}
+	if strings.TrimSpace(serverKey) == "" {
+		return
+	}
+	pinned, err := rt.WithServerKey(serverKey)
+	if errors.Is(err, grants.ErrServerKeyChanged) {
+		logrus.WithFields(logrus.Fields{
+			"audit": true,
+			"event": "grant.server_key_changed",
+			"state": rt.StateDir(),
+		}).Error("The server offered a different grant key from the one this agent pinned; keeping the pinned key. Remove server-grant-key.pem from the state directory only if the server key was rotated on purpose")
+		return
+	}
+	if err != nil {
+		logrus.WithError(err).Warn("Could not pin the server's grant key")
+		return
+	}
+	grants.SetRuntime(pinned)
+	logrus.WithField("device_key_id", pinned.DeviceKey.KeyID()).Info("Enrolled this agent's grant key; agent work must now carry a server-signed grant")
 }

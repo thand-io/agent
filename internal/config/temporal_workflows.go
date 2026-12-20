@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/thand-io/agent/internal/localaccounts"
 	"time"
 
 	"github.com/thand-io/agent/internal/models"
@@ -150,6 +151,26 @@ func systemHandler(
 		return identities, nil
 	}); err != nil {
 		log.Error("Failed to set update handler", "Error", err, "UpdateName", models.TemporalSystemUpdateIdentitiesUpdateName)
+		return nil, err
+	}
+
+	// Local accounts this agent advertises for local sudo. Advisory only:
+	// anyone with namespace credentials can write workflow state, so the
+	// server uses this to resolve and offer an account, and the agent checks
+	// the chosen account again before it acts.
+	var localAccounts []localaccounts.Account
+	if err := workflow.SetQueryHandler(cancelCtx, models.TemporalSystemLocalAccountsQueryName, func() ([]localaccounts.Account, error) {
+		return localAccounts, nil
+	}); err != nil {
+		log.Error("Failed to set query handler", "Error", err, "QueryName", models.TemporalSystemLocalAccountsQueryName)
+		return nil, err
+	}
+	if err := workflow.SetUpdateHandler(cancelCtx, models.TemporalSystemUpdateLocalAccountsUpdateName, func(ctx workflow.Context, accounts []localaccounts.Account) (int, error) {
+		localAccounts = accounts
+		workflow.GetLogger(ctx).Info("Local accounts updated", "Count", len(accounts))
+		return len(accounts), nil
+	}); err != nil {
+		log.Error("Failed to set update handler", "Error", err, "UpdateName", models.TemporalSystemUpdateLocalAccountsUpdateName)
 		return nil, err
 	}
 

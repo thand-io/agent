@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"github.com/thand-io/agent/internal/localaccounts"
 	"os"
 	"os/user"
 	"path/filepath"
@@ -12,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/thand-io/agent/internal/grants"
 	"github.com/thand-io/agent/internal/localbroker"
 	"github.com/thand-io/agent/internal/models"
 	"github.com/thand-io/agent/internal/testing/temporaltest"
@@ -945,8 +947,13 @@ func newTestLocalProvider(t *testing.T, goos, tempDir string) *localProvider {
 	}
 
 	provider.goos = func() string { return goos }
+	provider.deviceID = func() string { return "device-alpha" }
+	provider.grants = &grants.Runtime{}
 	provider.lookupUser = func(username string) (*user.User, error) {
 		return &user.User{Username: username, Uid: "1000"}, nil
+	}
+	provider.listAccounts = func() ([]localaccounts.Account, error) {
+		return []localaccounts.Account{{Username: "tester", UID: 1000}, {Username: "operator", UID: 1001}, {Username: "fallbackuser", UID: 999}}, nil
 	}
 	provider.readFile = func(string) ([]byte, error) {
 		return nil, os.ErrNotExist
@@ -1084,4 +1091,21 @@ func newLocalProviderWorkflowEnvironment(provider *localProvider) *testsuite.Tes
 		},
 	)
 	return env
+}
+
+func TestAuthorizeRoleRefusesAccountNotOnThisMachine(t *testing.T) {
+	provider := newTestLocalProvider(t, "linux", t.TempDir())
+	duration := 15 * time.Minute
+	req := newAuthorizeRoleRequest(models.LocalSudoRequestMetadata{
+		Mode:          models.LocalSudoModeTimed,
+		GrantID:       "grant-unknown-account",
+		DeviceID:      "device-alpha",
+		LocalUsername: "someone-else",
+	})
+	req.Duration = &duration
+
+	_, err := provider.AuthorizeRole(nil, req)
+	if err == nil || !strings.Contains(err.Error(), "not a login account on this machine") {
+		t.Fatalf("expected the agent to refuse an account it does not have, got %v", err)
+	}
 }

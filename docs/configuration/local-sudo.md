@@ -17,22 +17,7 @@ Local sudo is configured in two parts:
 
 ## Required Configuration
 
-Minimal device policy example:
-
-```yaml
-devices:
-  device-alpha:
-    device_id: "11111111-2222-3333-4444-555555555555"
-    name: "Example Workstation"
-    enabled: true
-    local_elevation:
-      enabled: true
-      accounts:
-        - email: "user@example.com"
-          local_username: "localuser"
-```
-
-Production agents use a generated machine-derived `device_id`. You can print the current machine's value with:
+There are no device definitions. An agent registers its own system workflow under its client identifier (its generated `device_id`, unless `THAND_AGENT_ID` overrides it), and the server routes local sudo to it from there. You can print the machine's ID with:
 
 ```bash
 thand config device-id
@@ -89,72 +74,38 @@ If a workflow uses an approval notifier with `provider: local-presence`, the sam
 
 Workflows can also opt into Thand-managed macOS notifications with `provider: local-notification` in `thand: notify`, approval notifiers, `authorize.with.notifiers`, or `revoke.with.notifiers`. These notifications are routed to the target `device_id` and posted by the signed helper through `UNUserNotificationCenter`. Broker-triggered lease notifications remain enabled separately for now.
 
-## Account Mapping
+## Choosing the Local Account
 
-Per-device account mappings decide which local account receives sudo.
+The local account that receives sudo is decided by the role, from the accounts the agent reports:
 
-You can match by:
+1. When an agent starts, it lists the machine's human login accounts (UID 500+ on macOS, 1000+ on Linux, no `_` system accounts, no `nologin` shells, never `root`, `daemon` or `nobody`) and publishes them in its system workflow.
+2. The role's `local.accounts` says which of them it allows:
+   - `requester`: the requester's own account, matched by their username or the part of their email before `@`. This is the default when a role sets nothing.
+   - an account name, such as `build`;
+   - `*`: any account the agent reports.
+3. If more than one account is allowed, the requester picks one (`thand request sudo --user build`). If exactly one is allowed, it is used.
+4. The server settles the account before it signs the request, so the account is part of the signed grant and cannot be changed on the way. If no allowed account matches, or a pick is not allowed, the request is refused (`LocalAccountUnresolved`). There is no fallback account.
+5. Before it calls the broker, the agent checks the account again on the machine itself: it must be one of its own login accounts and not denied. The macOS broker then applies its own checks.
 
-- `identity`
-- `email`
-- `username`
+The reported list is a convenience, not a trust anchor: anyone with Temporal namespace credentials can write to a system workflow, which is why the agent re-checks the account and the grant pins it.
 
-Example:
+Example role:
 
 ```yaml
-devices:
-  device-alpha:
-    device_id: "11111111-2222-3333-4444-555555555555"
-    enabled: true
-    local_elevation:
-      enabled: true
+roles:
+  local_sudo:
+    name: Local Sudo
+    providers:
+      - local-elevation
+    workflows:
+      - local_sudo_timed_elevation
+    local:
       accounts:
-        - identity: "identity-abc123"
-          local_username: "localuser"
-        - email: "user@example.com"
-          local_username: "localuser"
+        - requester   # your own account on the machine
+        - build       # or the shared build account
 ```
-
-## Allowed Modes
-
-You can restrict a device to specific local-sudo modes.
-
-```yaml
-devices:
-  device-alpha:
-    device_id: "11111111-2222-3333-4444-555555555555"
-    local_elevation:
-      enabled: true
-      allowed_modes:
-        - timed
-        - command
-```
-
-If `allowed_modes` is omitted, both timed and command mode are allowed at the device-policy layer, but the embedded `local_sudo` role still exposes only the timed workflow by default.
 
 On macOS v1, command mode is intentionally disabled while the broker only supports timed sudoers grants.
-
-## Guardrails
-
-You can add guardrails for unsafe local targets.
-
-```yaml
-devices:
-  device-alpha:
-    device_id: "11111111-2222-3333-4444-555555555555"
-    local_elevation:
-      enabled: true
-      denied_usernames:
-        - root
-        - daemon
-        - nobody
-      allowed_uid_ranges:
-        - "1000-60000"
-```
-
-`denied_usernames` blocks sensitive local accounts even if they are mapped accidentally.
-
-`allowed_uid_ranges` constrains requests to human-style local accounts instead of system accounts.
 
 ## Operational Notes
 
@@ -169,9 +120,46 @@ devices:
 - authorize waits for the device for a bounded window
 - on macOS, revoke and expiry are enforced locally by the broker even if the agent disconnects
 
+## Signed Grants
+
+Routing a request to an agent's system task queue does not prove the request was approved: anyone with Temporal namespace credentials can poll a queue or start workflows. Signed grants let the agent check for itself. The design is in [ADR: Signed Grants for Device Work](/internal/adr-signed-grants.html).
+
+There is nothing to set up. Signed grants turn on for an agent when it registers:
+
+1. The server derives its grant signing key from the server secret. There is no key file to create.
+2. The agent creates its own attestation key the first time it starts, in the user config directory (`thand/grants`).
+3. When the agent registers with the server (as it does after `thand login`), it sends its public key. The server accepts the key only if the request comes from an authenticated session **and** the logged-in user is authorised to enroll agents: at least one enabled role that runs on an agent (a role whose provider has `provisioning` runtime `agent`, such as local sudo) applies to them. The key is stored against the agent's system identifier and that user.
+4. The server answers with its own public key, and the agent pins it.
+
+From then on:
+
+- When a provider's provisioning runs on the agent, the authorize and revoke child workflows sign a grant right before they route the work to the agent's queue. The grant names that child workflow, the action, the grant ID (the broker `grant_id`), provider, the agent's system identifier, identity, a digest of the exact request, and a 10-minute window.
+- The agent verifies the grant before it calls the broker: signature, this agent, this action, this request, the window, that it runs in the named workflow, and that no other workflow execution has used it. A failed check is a non-retryable `GrantDenied` error and an audit log line (`event=grant.denied`).
+- The agent signs an attestation of what it did. The server only accepts results that carry a valid attestation from the enrolled key.
+
+Enrollment rules:
+
+- Keys are accepted only at registration from an authorised session. Nothing that arrives over Temporal can enroll or change a key.
+- The user who enrolled an agent can re-register it with a new key (for example after its state was wiped). Another user cannot: the server refuses and logs `event=grant.agent_key_refused`, and an administrator has to remove the old record first. Every enrollment is logged as `event=grant.agent_key_enrolled`.
+- A refused key does not fail registration. The agent still registers, without signed grants, and logs why.
+- The agent pins the first server key it receives. If the server later offers a different key (for example because the server secret changed), the agent keeps the old pin and logs `event=grant.server_key_changed`. Delete `server-grant-key.pem` from the agent's grant directory only if the change was deliberate.
+
+Where the server keeps enrolled keys: each record is sealed with the server's encryption service and stored in the configured vault (AWS, GCP, Azure or HashiCorp), so it survives restarts and is shared by every server. With no shared vault configured, records are kept, still sealed, under the server's own config directory (`thand/grants/agent-keys`), which only that server can see.
+
+To make grants mandatory, set this on servers and agents:
+
+```yaml
+services:
+  temporal:
+    grants:
+      required: true
+```
+
+The server then refuses to route agent work when no live agent was found or the agent has not enrolled a key, and agents refuse work without a grant even before they have pinned the server key. Without it, work for agents that have not enrolled runs without a grant and is logged. A grant or attestation that is present but wrong is always refused, and an enrolled agent always requires a grant.
+
 ## Security Notes
 
-The current generated `device_id` is enough for routing and local development, but it is not yet a cryptographically enrolled device identity.
+The current generated `device_id` is enough for routing and local development, but it is not yet a cryptographically enrolled device identity. Signed grants and agent attestations (above) add a server-to-agent and agent-to-server check on top of it. The agent key is enrolled at an authorised registration; it is not yet bound to hardware.
 
 The macOS privilege broker improves local trust boundaries, but it does not replace future enrolled device identity.
 

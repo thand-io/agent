@@ -25,6 +25,11 @@ var sudoCmd = &cobra.Command{
 		if err != nil {
 			return err
 		}
+		if localUser, _ := cmd.Flags().GetString("user"); localUser != "" {
+			// A pick only: the server checks it against the role's
+			// local.accounts and the accounts this agent advertises.
+			request.Metadata["local_username"] = localUser
+		}
 
 		return MakeElevationRequest(request)
 	},
@@ -79,4 +84,5 @@ func init() {
 	sudoCmd.Flags().StringP("duration", "d", "", "Duration of timed sudo access (for example 30m or 1h)")
 	sudoCmd.Flags().StringP("reason", "e", "", "Reason for the sudo request")
 	sudoCmd.Flags().String("device", "", "Canonical device_id for local sudo execution (defaults to the current device when omitted)")
+	sudoCmd.Flags().String("user", "", "Local account to elevate, when the role allows more than one (defaults to your own account)")
 }

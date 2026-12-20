@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/thand-io/agent/internal/common"
+	"github.com/thand-io/agent/internal/grants"
 	sdkConstants "github.com/thand-io/agent/sdk/constants"
 
 	// thandFunction "github.com/thand-io/agent/internal/workflows/functions/providers/thand"
@@ -308,6 +309,9 @@ type WorkflowRoleRequest struct {
 	Identity   string         `json:"identity"`         // User or group identifier
 	Role       *Role          `json:"role"`
 	Duration   *time.Duration `json:"duration,omitempty"` // Optional duration for temporary access
+	// Metadata is the elevate request's provider-specific metadata, such as
+	// the local account picked for local sudo.
+	Metadata map[string]any `json:"metadata,omitempty"`
 }
 
 // IsValid checks if any of the fields are nil
@@ -374,16 +378,43 @@ func CreateProviderAuthorizeRoleWorkflow(provider Provider) func(workflow.Contex
 			"authorizeReq", authReq,
 		)
 
-		ctx = evaluateRuntime(
+		runtime := provider.GetCapabilities().Provisioning.Runtime
+		deviceCtx, target := resolveRuntime(
 			ctx,
-			provider.GetCapabilities().Provisioning.Runtime,
+			runtime,
 			common.GetClientIdentifier().String(),
 		)
 
+		// Work routed to an agent carries a grant the server signs here, on
+		// the server's own task queue, for this workflow and this target.
+		var grant *deviceGrant
+		if runtime != sdkConstants.ModeServer {
+			var err error
+			if grant, err = issueDeviceGrant(ctx, grants.ActionAuthorize, provider, target, &authReq, ""); err != nil {
+				return nil, err
+			}
+		}
+
 		// We can just execute this without an activity - as this is a handler
 		// that has several activities inside for all the operations
-		return provider.AuthorizeRole(ctx, &authReq)
+		resp, err := provider.AuthorizeRole(deviceCtx, grant.request(&authReq))
+		if err != nil {
+			return nil, err
+		}
+		if err := grant.verify(grants.ActionAuthorize, attestationOf(resp), func() (string, error) {
+			return GrantAuthorizeResultDigest(resp)
+		}); err != nil {
+			return nil, err
+		}
+		return resp, nil
 	}
+}
+
+func attestationOf(resp *AuthorizeRoleResponse) *grants.Envelope {
+	if resp == nil {
+		return nil
+	}
+	return resp.Attestation
 }
 
 type WorkflowRevokeRoleRequest struct {
@@ -436,16 +467,50 @@ func CreateProviderRevokeRoleWorkflow(provider Provider) func(workflow.Context, 
 			"revokeReq", revokeReq,
 		)
 
-		ctx = evaluateRuntime(
+		runtime := provider.GetCapabilities().Provisioning.Runtime
+		deviceCtx, target := resolveRuntime(
 			ctx,
-			provider.GetCapabilities().Provisioning.Runtime,
+			runtime,
 			common.GetClientIdentifier().String(),
 		)
 
+		// A revoke gets its own grant, for this revoke workflow, naming the
+		// lease the authorize created.
+		var grant *deviceGrant
+		if runtime != sdkConstants.ModeServer {
+			var err error
+			if grant, err = issueDeviceGrant(ctx, grants.ActionRevoke, provider, target, revokeReq.AuthorizeRoleRequest, leaseGrantID(req.AuthorizeRoleResponse)); err != nil {
+				return nil, err
+			}
+			revokeReq.AuthorizeRoleRequest = grant.request(revokeReq.AuthorizeRoleRequest)
+		}
+
 		// We can just execute this without an activity - as this is a handler
 		// that has several activities inside for all the operations
-		return provider.RevokeRole(ctx, revokeReq)
+		resp, err := provider.RevokeRole(deviceCtx, revokeReq)
+		if err != nil {
+			return nil, err
+		}
+		var attestation *grants.Envelope
+		if resp != nil {
+			attestation = resp.Attestation
+		}
+		if err := grant.verify(grants.ActionRevoke, attestation, func() (string, error) {
+			return GrantRevokeResultDigest(grant.issued.GrantID)
+		}); err != nil {
+			return nil, err
+		}
+		return resp, nil
 	}
+}
+
+// leaseGrantID returns the grant ID an authorize recorded in its response.
+func leaseGrantID(resp *AuthorizeRoleResponse) string {
+	if resp == nil || resp.Metadata == nil {
+		return ""
+	}
+	id, _ := resp.Metadata["grant_id"].(string)
+	return strings.TrimSpace(id)
 }
 
 // CreateAuthorizeRoleRequest builds an AuthorizeRoleRequest from a WorkflowRoleRequest by resolving identity and tenant information, validating the requested role, and materializing any composite role configuration for the given provider.
@@ -499,11 +564,17 @@ func CreateAuthorizeRoleRequest(
 		return nil, fmt.Errorf("failed to get composite role for identity %s: %w", req.Identity, err)
 	}
 
+	var metadata map[string]any
+	if len(req.Metadata) > 0 {
+		metadata = maps.Clone(req.Metadata)
+	}
+
 	return &AuthorizeRoleRequest{
 		Identity: identity,
 		Tenant:   tenant,
 		Role:     compositeRole,
 		Duration: req.Duration,
+		Metadata: metadata,
 	}, nil
 }
 
@@ -576,12 +647,23 @@ func evaluateRuntime(
 	runtime sdkConstants.Mode,
 	identifier string,
 ) workflow.Context {
+	ctx, _ = resolveRuntime(ctx, runtime, identifier)
+	return ctx
+}
+
+// resolveRuntime is evaluateRuntime that also returns the system identifier
+// the work was routed to, or "" when it stays on this worker.
+func resolveRuntime(
+	ctx workflow.Context,
+	runtime sdkConstants.Mode,
+	identifier string,
+) (workflow.Context, string) {
 
 	log := workflow.GetLogger(ctx)
 
 	if runtime == sdkConstants.ModeServer {
 		log.Info("Evaluating server runtime for provider workflow", "identifier", identifier)
-		return ctx
+		return ctx, ""
 	}
 
 	log.Info("Running system id activity")
@@ -604,12 +686,12 @@ func evaluateRuntime(
 		TemporalLookupSystemIdentifierActivityName,
 		identifier,
 	).Get(ctx, &result); err != nil {
-		log.Error("Failed to build authorize role request for revocation", "error", err)
-		return ctx
+		log.Error("Failed to look up a live system for the identifier", "error", err)
+		return ctx, ""
 	}
 
 	log.Info("found system id", "identifiter", result)
 
-	return workflow.WithTaskQueue(ctx, result)
+	return workflow.WithTaskQueue(ctx, result), result
 
 }

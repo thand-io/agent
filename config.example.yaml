@@ -37,6 +37,16 @@ services:
     #   mtls_vault_type: "pem"  # pem, pkcs12, or auto-detect
     #   mtls_vault_password: ""  # For encrypted PKCS12
 
+    # Signed grants for device-targeted work (local sudo). See
+    # docs/configuration/local-sudo.md#signed-grants.
+    # grants:
+    #   # Signed grants need no keys in config. The server derives its grant
+    #   # key from the server secret; each agent creates its own key and
+    #   # enrolls it when it registers, if the logged-in user may request a
+    #   # role that runs on an agent.
+    #   # Refuse agent work for agents that have not enrolled a key.
+    #   required: false
+
 # Server Configuration
 server:
   host: "0.0.0.0"
@@ -103,6 +113,16 @@ providers:
 
 roles:
   # Define your roles here
+  #
+  # Local sudo: local.accounts picks the local account from the ones the
+  # agent reports. "requester" (the default) is the requester's own account,
+  # a name is a fixed account, "*" lets the requester pick any.
+  # local_sudo:
+  #   name: Local Sudo
+  #   providers: [local-elevation]
+  #   workflows: [local_sudo_timed_elevation]
+  #   local:
+  #     accounts: [requester]
 
 workflows:
   # Define your workflows here
