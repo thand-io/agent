@@ -9,9 +9,8 @@ import (
 	"os/exec"
 	"time"
 
-	containerTypes "github.com/docker/docker/api/types/container"
-	"github.com/docker/docker/api/types/image"
-	"github.com/docker/docker/client"
+	containerTypes "github.com/moby/moby/api/types/container"
+	"github.com/moby/moby/client"
 	"github.com/serverlessworkflow/sdk-go/v3/model"
 	"github.com/sirupsen/logrus"
 )
@@ -177,7 +176,7 @@ func (r *ResumableWorkflowRunner) executeContainerProcess(taskName string, conta
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
 
-	cli, err := client.NewClientWithOpts(client.FromEnv, client.WithAPIVersionNegotiation())
+	cli, err := client.New(client.FromEnv)
 	if err != nil {
 		return nil, fmt.Errorf("docker client init: %w", err)
 	}
@@ -194,7 +193,7 @@ func (r *ResumableWorkflowRunner) executeContainerProcess(taskName string, conta
 		"image": imageName,
 	}).Info("Pulling image")
 
-	rc, perr := cli.ImagePull(ctx, imageName, image.PullOptions{
+	rc, perr := cli.ImagePull(ctx, imageName, client.ImagePullOptions{
 		All: true,
 	})
 	if perr != nil {
@@ -210,7 +209,11 @@ func (r *ResumableWorkflowRunner) executeContainerProcess(taskName string, conta
 
 	hostCfg := &containerTypes.HostConfig{}
 
-	createResp, err := cli.ContainerCreate(ctx, cfg, hostCfg, nil, nil, fmt.Sprintf("thand-%s", taskName))
+	createResp, err := cli.ContainerCreate(ctx, client.ContainerCreateOptions{
+		Config:     cfg,
+		HostConfig: hostCfg,
+		Name:       fmt.Sprintf("thand-%s", taskName),
+	})
 	if err != nil {
 		return nil, fmt.Errorf("container create: %w", err)
 	}
@@ -225,11 +228,14 @@ func (r *ResumableWorkflowRunner) executeContainerProcess(taskName string, conta
 		"entrypoint": cfg.Entrypoint,
 	}).Info("Starting container")
 
-	if err := cli.ContainerStart(ctx, containerID, containerTypes.StartOptions{}); err != nil {
+	if _, err := cli.ContainerStart(ctx, containerID, client.ContainerStartOptions{}); err != nil {
 		return nil, fmt.Errorf("container start: %w", err)
 	}
 
-	statusCh, errCh := cli.ContainerWait(ctx, containerID, containerTypes.WaitConditionNotRunning)
+	waitRes := cli.ContainerWait(ctx, containerID, client.ContainerWaitOptions{
+		Condition: containerTypes.WaitConditionNotRunning,
+	})
+	statusCh, errCh := waitRes.Result, waitRes.Error
 	var exitCode int64 = -1
 	select {
 	case status := <-statusCh:
@@ -240,12 +246,12 @@ func (r *ResumableWorkflowRunner) executeContainerProcess(taskName string, conta
 		}
 	case <-ctx.Done():
 		// Timeout - attempt kill
-		_ = cli.ContainerKill(context.Background(), containerID, "KILL")
+		_, _ = cli.ContainerKill(context.Background(), containerID, client.ContainerKillOptions{Signal: "KILL"})
 		return map[string]any{"container": map[string]any{"id": containerID, "image": imageName, "code": -1, "error": "timeout"}}, fmt.Errorf("container timeout exceeded")
 	}
 
 	// Fetch logs (stdout+stderr)
-	logsReader, lerr := cli.ContainerLogs(context.Background(), containerID, containerTypes.LogsOptions{
+	logsReader, lerr := cli.ContainerLogs(context.Background(), containerID, client.ContainerLogsOptions{
 		ShowStdout: true,
 		ShowStderr: true,
 	})
@@ -283,7 +289,7 @@ func (r *ResumableWorkflowRunner) executeContainerProcess(taskName string, conta
 
 	go func(cid string) {
 		// use background context, ignore error
-		_ = cli.ContainerRemove(context.Background(), cid, containerTypes.RemoveOptions{Force: true})
+		_, _ = cli.ContainerRemove(context.Background(), cid, client.ContainerRemoveOptions{Force: true})
 	}(containerID)
 
 	return map[string]any{"container": result}, nil
