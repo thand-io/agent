@@ -92,6 +92,8 @@ func (p *localPresenceProvider) sendNotificationFromWorkflow(
 	notification models.NotificationRequest,
 ) error {
 	var req models.LocalPresenceApprovalRequest
+	//workflowcheck:ignore — ConvertInterfaceToInterface uses encoding/json for struct
+	// coercion of the notification payload; the output is deterministic for a given input.
 	if err := common.ConvertInterfaceToInterface(notification, &req); err != nil {
 		return temporal.NewNonRetryableApplicationError(
 			"failed to parse local presence payload",

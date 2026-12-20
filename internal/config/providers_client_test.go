@@ -49,17 +49,19 @@ func TestInitializeSingleProvider_ClientModeSkipsConfigValidation(t *testing.T) 
 		t.Fatal("initializeSingleProvider() returned nil provider")
 	}
 
-	if got := fmt.Sprintf("%T", impl); got != "*providers.remoteProviderProxy" {
-		t.Fatalf("initializeSingleProvider() type = %s, want *providers.remoteProviderProxy", got)
+	// Client mode builds the concrete provider (clients run agent-mode
+	// capabilities locally) but must still skip config validation.
+	if got := fmt.Sprintf("%T", impl); got == "*providers.remoteProviderProxy" {
+		t.Fatalf("initializeSingleProvider() type = %s, want concrete provider", got)
 	}
 	if impl.GetIdentifier() != "oauth2-jumpcloud" {
-		t.Fatalf("proxy identifier = %q, want %q", impl.GetIdentifier(), "oauth2-jumpcloud")
+		t.Fatalf("identifier = %q, want %q", impl.GetIdentifier(), "oauth2-jumpcloud")
 	}
 	if impl.GetProvider() != "oauth2" {
-		t.Fatalf("proxy provider = %q, want %q", impl.GetProvider(), "oauth2")
+		t.Fatalf("provider = %q, want %q", impl.GetProvider(), "oauth2")
 	}
 	if got, ok := impl.GetConfig().GetString("redirect_url"); !ok || got != "http://localhost/callback" {
-		t.Fatalf("proxy config redirect_url = %q, %v; want %q, true", got, ok, "http://localhost/callback")
+		t.Fatalf("config redirect_url = %q, %v; want %q, true", got, ok, "http://localhost/callback")
 	}
 }
 
