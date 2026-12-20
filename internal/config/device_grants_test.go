@@ -41,9 +41,11 @@ func newDeviceGrantFixture(t *testing.T, required bool, pinDevice bool) *deviceG
 		Required: required,
 		Now:      func() time.Time { return f.now },
 	}
+	store := grants.NewMemoryAgentKeyStore()
 	if pinDevice {
-		rt.DeviceKeys = map[string]ed25519.PublicKey{testSystemID: device.PublicKey()}
+		require.NoError(t, store.EnrollKey(testSystemID, device.PublicKey(), "user@example.com"))
 	}
+	rt.AgentKeys = store
 	f.activities = &thandActivities{grants: rt}
 	return f
 }
@@ -146,11 +148,11 @@ func TestIssueDeviceGrantRequiredModes(t *testing.T) {
 	}{
 		{name: "no live agent, not required", target: "", signer: true, signed: false},
 		{name: "no live agent, required", required: true, target: "", signer: true, refused: true},
-		{name: "agent without pinned key, not required", target: testSystemID, signer: true, signed: true},
-		{name: "agent without pinned key, required", required: true, target: testSystemID, signer: true, refused: true},
+		{name: "unregistered agent, not required", target: testSystemID, signer: true, signed: true},
+		{name: "unregistered agent, required", required: true, target: testSystemID, signer: true, refused: true},
 		{name: "no signing key, not required", pin: true, target: testSystemID, signed: false},
 		{name: "no signing key, required", required: true, pin: true, target: testSystemID, refused: true},
-		{name: "pinned and signed, required", required: true, pin: true, target: testSystemID, signer: true, signed: true},
+		{name: "registered and signed, required", required: true, pin: true, target: testSystemID, signer: true, signed: true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

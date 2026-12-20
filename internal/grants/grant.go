@@ -161,7 +161,7 @@ var (
 	ErrExpired        = errors.New("grant has expired")
 	ErrBadVersion     = errors.New("grant version is not supported")
 	ErrReplayed       = errors.New("grant was already used by another execution")
-	ErrNoTrustedKeys  = errors.New("no trusted grant keys are configured")
+	ErrNoTrustedKeys  = errors.New("this agent has not pinned the server grant key: register it with the server first")
 	ErrAttestationBad = errors.New("device attestation does not match")
 )
 

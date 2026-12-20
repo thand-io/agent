@@ -173,60 +173,42 @@ devices:
 
 Routing a request to an agent's system task queue does not prove the request was approved: anyone with Temporal namespace credentials can poll a queue or start workflows. Signed grants let the agent check for itself. The design is in [ADR: Signed Grants for Device Work](/internal/adr-signed-grants.html).
 
-- When a provider's provisioning runs on the agent, the authorize and revoke child workflows ask the server to sign a grant right before they route the work to the agent's queue. The grant names that child workflow, the action, the grant ID (the broker `grant_id`), provider, the agent's system identifier, identity, a digest of the exact request, and a 10-minute window.
+There is nothing to set up. Signed grants turn on for an agent when it registers:
+
+1. The server derives its grant signing key from the server secret. There is no key file to create.
+2. The agent creates its own attestation key the first time it starts, in the user config directory (`thand/grants`).
+3. When the agent registers with the server (as it does after `thand login`), it sends its public key. The server accepts the key only if the request comes from an authenticated session **and** the logged-in user is authorised to enroll agents: at least one enabled role that runs on an agent (a role whose provider has `provisioning` runtime `agent`, such as local sudo) applies to them. The key is stored against the agent's system identifier and that user.
+4. The server answers with its own public key, and the agent pins it.
+
+From then on:
+
+- When a provider's provisioning runs on the agent, the authorize and revoke child workflows sign a grant right before they route the work to the agent's queue. The grant names that child workflow, the action, the grant ID (the broker `grant_id`), provider, the agent's system identifier, identity, a digest of the exact request, and a 10-minute window.
 - The agent verifies the grant before it calls the broker: signature, this agent, this action, this request, the window, that it runs in the named workflow, and that no other workflow execution has used it. A failed check is a non-retryable `GrantDenied` error and an audit log line (`event=grant.denied`).
-- The agent signs an attestation of what it did with its own key. If the server has a key pinned for that agent in `grants.device_keys`, it only accepts results that carry a valid attestation.
+- The agent signs an attestation of what it did. The server only accepts results that carry a valid attestation from the enrolled key.
 
-Setup:
+Enrollment rules:
 
-1. On the server, create a signing key and point the server at it:
+- Keys are accepted only at registration from an authorised session. Nothing that arrives over Temporal can enroll or change a key.
+- The user who enrolled an agent can re-register it with a new key (for example after its state was wiped). Another user cannot: the server refuses and logs `event=grant.agent_key_refused`, and an administrator has to remove the old record first. Every enrollment is logged as `event=grant.agent_key_enrolled`.
+- A refused key does not fail registration. The agent still registers, without signed grants, and logs why.
+- The agent pins the first server key it receives. If the server later offers a different key (for example because the server secret changed), the agent keeps the old pin and logs `event=grant.server_key_changed`. Delete `server-grant-key.pem` from the agent's grant directory only if the change was deliberate.
 
-   ```bash
-   openssl genpkey -algorithm ed25519 -out grant-signing.pem
-   openssl pkey -in grant-signing.pem -pubout   # the public key for devices
-   ```
+Where the server keeps enrolled keys: each record is sealed with the server's encryption service and stored in the configured vault (AWS, GCP, Azure or HashiCorp), so it survives restarts and is shared by every server. With no shared vault configured, records are kept, still sealed, under the server's own config directory (`thand/grants/agent-keys`), which only that server can see.
 
-   ```yaml
-   services:
-     temporal:
-       grants:
-         signing_key_file: "/etc/thand/grant-signing.pem"
-   ```
+To make grants mandatory, set this on servers and agents:
 
-2. On each device, pin the server's public key:
+```yaml
+services:
+  temporal:
+    grants:
+      required: true
+```
 
-   ```yaml
-   services:
-     temporal:
-       grants:
-         trusted_keys:
-           - |
-             -----BEGIN PUBLIC KEY-----
-             ...
-             -----END PUBLIC KEY-----
-   ```
-
-3. Enroll the agent's own key: run `thand config device-key` and `thand config device-id` on the agent, and pin the key on the server under that ID (or under `THAND_AGENT_ID`, if the agent sets it):
-
-   ```yaml
-   services:
-     temporal:
-       grants:
-         signing_key_file: "/etc/thand/grant-signing.pem"
-         device_keys:
-           "11111111-2222-3333-4444-555555555555": |
-             -----BEGIN PUBLIC KEY-----
-             ...
-             -----END PUBLIC KEY-----
-   ```
-
-4. Once every server and agent is configured, set `grants.required: true` on both. The server then refuses to route agent work when no live agent was found, when the agent has no pinned key, or when it has no signing key. Until then, missing grants and attestations are logged and allowed; a grant or attestation that is present but wrong is always refused. An agent with `trusted_keys` set always requires a grant.
-
-Roll out in that order (server key, then devices, then `required`), so no device starts requiring grants before the server issues them.
+The server then refuses to route agent work when no live agent was found or the agent has not enrolled a key, and agents refuse work without a grant even before they have pinned the server key. Without it, work for agents that have not enrolled runs without a grant and is logged. A grant or attestation that is present but wrong is always refused, and an enrolled agent always requires a grant.
 
 ## Security Notes
 
-The current generated `device_id` is enough for routing and local development, but it is not yet a cryptographically enrolled device identity. Signed grants and device attestations (above) add a server-to-device and device-to-server check on top of it; the device key is enrolled by an operator, not yet by an automated proof-of-possession flow.
+The current generated `device_id` is enough for routing and local development, but it is not yet a cryptographically enrolled device identity. Signed grants and agent attestations (above) add a server-to-agent and agent-to-server check on top of it. The agent key is enrolled at an authorised registration; it is not yet bound to hardware.
 
 The macOS privilege broker improves local trust boundaries, but it does not replace future enrolled device identity.
 

@@ -36,7 +36,7 @@ Treat Temporal as an untrusted transport for privileged agent work. Keep it for 
 
 ### Server-signed grants
 
-- The server holds an Ed25519 grant signing key. Agents never receive it.
+- The server signs with an Ed25519 key derived from the server secret (HMAC-SHA256 with its own context string, as the payload HMAC key is). There is nothing to generate or distribute, and every server sharing the secret signs with the same key. Agents never receive it.
 - When provisioning runs on an agent, the authorize and revoke child workflows resolve the target system first, then run the `issue-device-grant` activity on the server's own task queue, before they switch to the agent's queue. The activity signs a **grant** that names:
   - the grant ID (also the broker `grant_id`; a revoke reuses the ID of the lease it removes);
   - the action, authorize or revoke;
@@ -55,7 +55,7 @@ The local provider's activity checks the request before it touches the broker:
 
 - It always refuses work that names another device.
 - With trusted server keys configured, it requires a grant and checks:
-  - the signature, against keys pinned at enrollment;
+  - the signature, against the server key it pinned at registration;
   - that the grant names this agent's system identifier, this provider and this action;
   - that the request digest matches what arrived;
   - that the action is inside its time window;
@@ -66,13 +66,24 @@ The local provider's activity checks the request before it touches the broker:
 
 ### Agents sign their results
 
-- Each agent has its own Ed25519 key. An operator enrolls it by pinning the output of `thand config device-key` in the server's `grants.device_keys`, keyed by the agent's system identifier.
+- Each agent creates its own Ed25519 key the first time it starts and keeps it in its user config directory.
 - The agent signs an **attestation** of what it did: grant ID, action, outcome, and a digest of the result the server will rely on (username, broker handle, sudoers path).
-- The grant activity returns the pinned key, so it is in history. The authorize and revoke workflows verify the attestation in workflow code, using only values from history, and refuse a result that does not verify (`DeviceAttestationInvalid`, non-retryable).
+- The grant activity returns the agent's enrolled key, so it is in history. The authorize and revoke workflows verify the attestation in workflow code, using only values from history, and refuse a result that does not verify (`DeviceAttestationInvalid`, non-retryable).
+
+### Keys are exchanged only at an authorised registration
+
+Users configure no keys. Keys are swapped when the agent registers with the server (`POST /register`, which agents already call after login):
+
+- The agent sends its public key with its system identifier.
+- The server accepts the key only when the request has an authenticated session **and** the session user is authorised to enroll agents. Authorisation reuses the role configuration: at least one enabled role that applies to the user (by its scopes) must assign access through a provider whose provisioning runtime is `agent`. In other words, only people who could request access that an agent carries out can enroll an agent. Anyone else is refused, and the default with no such role is to refuse everyone.
+- The key is bound to the system identifier and the enrolling user. The same user may replace their own agent's key. Another user is refused until an administrator removes the record. Every enrollment and refusal is an audit log line (`grant.agent_key_enrolled`, `grant.agent_key_refused`).
+- The server answers with its grant public key. The agent pins the first key it receives and refuses to replace it later (`grant.server_key_changed`).
+- Nothing else can enroll or change a key: not a Temporal signal, workflow or search attribute, and no unauthenticated path. A refused key does not fail registration; the agent just runs without signed grants.
+- The server keeps each record sealed with its encryption service (an AEAD, so a record edited at rest no longer decrypts and is refused), in the configured vault so it is shared across servers and survives restarts. With no shared vault, the sealed records live in the server's own config directory. A store that cannot be read fails closed: it is never treated as "not enrolled".
 
 ### Fail closed
 
-- `grants.required: true` makes the server refuse agent work when no live agent was found (closing problem 5 for agent work), when the agent has no pinned key, or when the server has no signing key, and makes agents refuse work without a grant.
+- `grants.required: true` makes the server refuse agent work when no live agent was found (closing problem 5 for agent work) or the agent has not enrolled a key, and makes agents refuse work without a grant even before they have pinned the server key.
 
 ### Keep the HMAC codec
 
@@ -95,9 +106,11 @@ Positive:
 
 Negative and open:
 
-- **Agent key enrollment is manual.** An operator copies the public key into server config. Proof-of-possession enrollment, Secure Enclave (P-256 only) or TPM-backed keys, and rotation are still to do.
+- **Enrollment trusts the authorised user's session.** A user who may enroll agents can enroll any system identifier nobody has enrolled yet, including one that belongs to another machine, before its real agent registers. They cannot take over one already enrolled. Binding the system identifier to the machine (hardware-backed keys: Secure Enclave, P-256 only, or TPM) is still to do.
+- **Key rotation.** An agent that loses its key re-registers with a new one as the same user. A changed server secret changes the server key, and each agent then needs its pin cleared by hand.
+- **Without a shared vault, enrolled keys are per server.** Each server keeps its own sealed records; behind a load balancer, an agent is only enrolled on the servers it registered with.
 - **Approvers are not yet in the grant.** The approval state lives in workflow history, which anyone holding the HMAC secret can write to. A holder of the server secret can still start an elevation workflow on the server queue and have the server sign a grant for it. Closing that needs problem 1 fixed for server workflows: an asymmetric codec, or server-side approval records.
-- **The system lookup trusts the `identities` search attribute,** which any system workflow can set. With a pinned key for every agent, a workflow that claims someone else's identity gets a grant for its own system ID only, and the attestation check still binds the result to that agent's key. Whether an agent may serve an identity is not yet checked against server config.
+- **The system lookup trusts the `identities` search attribute,** which any system workflow can set. With an enrolled key for every agent, a workflow that claims someone else's identity gets a grant for its own system ID only, and the attestation check still binds the result to that agent's key. Whether an agent may serve an identity is not yet checked against server config.
 - **Rollout without `required` is permissive.** Until `required` is on everywhere, a missing grant or attestation is allowed with a warning, unless the agent has trusted keys, in which case grants are required. Without `required`, a failed lookup still runs agent work on the server.
 - **An attestation that fails after the agent has acted** leaves a lease the server does not record. On macOS the broker still expires the lease itself.
 - **Only the local sudo provider verifies grants.** Other agent providers (local presence, local notifications) need the same check.
@@ -106,8 +119,8 @@ Negative and open:
 
 ## Rollout
 
-1. Configure the server signing key (`services.temporal.grants.signing_key_file`). Agent work now carries grants; agents without trusted keys ignore them.
-2. Configure `trusted_keys` on each agent and pin each agent's key in the server's `grants.device_keys`. That agent now requires and verifies grants, and the server verifies its attestations.
+1. Deploy the server. It signs grants with the derived key straight away; work for agents that have not enrolled still runs, with a warning.
+2. Deploy agents. Each enrolls its key and pins the server key at its next registration, if its user is authorised. From then on that agent requires and verifies grants, and the server verifies its attestations.
 3. Set `grants.required: true` on servers and agents.
 
 In-flight workflows keep working: executions started before this change skip the grant step on replay.
@@ -115,6 +128,7 @@ In-flight workflows keep working: executions started before this change skip the
 ## Open questions
 
 - Should the server add approvers (who approved, and how: Slack, email, local presence) to the grant? That would let agents enforce approval policy locally.
-- Should system workflows have to prove possession of the pinned agent key before the lookup will route to them? That would turn identity hijacking from undetected into refused.
+- Should system workflows have to prove possession of the enrolled agent key before the lookup will route to them? That would turn identity hijacking from undetected into refused.
+- Should there be an admin endpoint or CLI to list and remove enrolled agent keys? Today an administrator removes the record from the vault (or the server's state directory).
 - What clock skew should agents allow? The prototype uses 2 minutes.
 - Where should agent state live for a system-level agent: the user config directory, or a system path such as `/var/lib/thand`?

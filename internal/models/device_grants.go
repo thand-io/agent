@@ -47,8 +47,8 @@ type IssueDeviceGrantResponse struct {
 	Request *AuthorizeRoleRequest `json:"request,omitempty"`
 	// GrantID is the issued grant's ID; empty when no grant was issued.
 	GrantID string `json:"grant_id,omitempty"`
-	// DevicePublicKey is the target's pinned attestation key; empty when
-	// none is pinned.
+	// DevicePublicKey is the attestation key the target enrolled when it
+	// registered; empty when it has not registered one.
 	DevicePublicKey string `json:"device_public_key,omitempty"`
 }
 
@@ -107,12 +107,12 @@ func (g *deviceGrant) request(original *AuthorizeRoleRequest) *AuthorizeRoleRequ
 }
 
 // verify checks the device's signed statement of what it did against the
-// target's pinned key.
+// key the target enrolled at registration.
 //
 // It runs in workflow code and uses only values from history: the key came
 // back from the grant activity and the attestation from the provider result.
 // Ed25519 verification is a pure function, so replay reaches the same answer.
-// With no pinned key (grants not required) the result is accepted as before.
+// With no enrolled key (grants not required) the result is accepted as before.
 func (g *deviceGrant) verify(action grants.Action, attestation *grants.Envelope, resultDigest func() (string, error)) error {
 	if g == nil || g.issued == nil || strings.TrimSpace(g.issued.DevicePublicKey) == "" {
 		return nil

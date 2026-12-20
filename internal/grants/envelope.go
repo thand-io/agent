@@ -7,15 +7,18 @@
 // process that can check those signatures can also create them. Grants close
 // that gap for privileged device work:
 //
-//   - the server signs a Grant with an Ed25519 key only the server holds,
-//     inside the authorize or revoke child workflow, right before it routes
-//     the work to the agent's system task queue (after approvals);
-//   - a device verifies the Grant with the server public key it pinned at
-//     enrollment before it touches the local broker, and refuses anything not
-//     addressed to it, outside its time window, or replayed;
-//   - the device signs an Attestation of what it did with its own key, and the
-//     server verifies it against the key pinned for that agent in
-//     grants.device_keys before it accepts the result.
+//   - the server signs a Grant with an Ed25519 key derived from the server
+//     secret, inside the authorize or revoke child workflow, right before it
+//     routes the work to the agent's system task queue (after approvals);
+//   - an agent verifies the Grant with the server public key it pinned when
+//     it registered, before it touches the local broker, and refuses anything
+//     not addressed to it, outside its time window, or replayed;
+//   - the agent signs an Attestation of what it did with its own key, and the
+//     server verifies it against the key the agent enrolled at an authorised
+//     registration before it accepts the result.
+//
+// Keys are only ever exchanged over POST /register from an authenticated
+// session whose user may enroll agents, never over Temporal.
 //
 // See docs/internal/adr-signed-grants.md.
 package grants

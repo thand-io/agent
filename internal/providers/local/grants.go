@@ -127,7 +127,7 @@ func (p *localProvider) checkGrant(
 		logrus.WithFields(logrus.Fields{
 			"action":   action,
 			"grant_id": grantID,
-		}).Warn("Device work carries no signed grant and no trusted grant keys are configured; allowing (configure services.temporal.grants.trusted_keys)")
+		}).Warn("Agent work carries no signed grant and this agent has not pinned the server grant key yet; allowing (it is pinned when the agent registers)")
 		return nil, nil
 	}
 	if rt.Verifier == nil {

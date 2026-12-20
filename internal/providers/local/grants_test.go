@@ -185,7 +185,7 @@ func TestAuthorizeRefusesBadGrants(t *testing.T) {
 		cause      error
 	}{
 		{
-			name:    "no grant while trusted keys are configured",
+			name:    "no grant once the server key is pinned",
 			prepare: func(t *testing.T, f *grantTestFixture, req *models.AuthorizeRoleRequest) {},
 			cause:   grants.ErrMissing,
 		},

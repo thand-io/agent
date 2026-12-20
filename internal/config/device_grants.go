@@ -38,8 +38,8 @@ func (t *thandActivities) grantRuntime() *grants.Runtime {
 // workflow, the provider and a digest of the exact request, so whatever
 // happens to the request in history, in transit or on a hijacked task queue,
 // the agent refuses it unless it still matches. With grants.required, the
-// server refuses to send work it cannot sign to an agent with no pinned key,
-// and refuses work whose routing found no live agent.
+// server refuses to send work to an agent that has not registered a key, and
+// refuses work whose routing found no live agent.
 func (t *thandActivities) IssueDeviceGrant(
 	ctx context.Context,
 	req models.IssueDeviceGrantRequest,
@@ -59,12 +59,14 @@ func (t *thandActivities) IssueDeviceGrant(
 		return resp, nil
 	}
 
-	publicKey, err := rt.DevicePublicKey(target)
+	publicKey, err := rt.AgentPublicKeyFor(ctx, target)
 	if err != nil {
-		return nil, refuse("pinned key for %q: %v", target, err)
+		// Fail closed, and retry: an unreadable key must not look like "not
+		// enrolled".
+		return nil, fmt.Errorf("reading enrolled key for %q: %w", target, err)
 	}
 	if publicKey == "" && rt.Required {
-		return nil, refuse("agent %q has no pinned key in grants.device_keys, and grants are required", target)
+		return nil, refuse("agent %q has not registered a key, and grants are required", target)
 	}
 	resp.DevicePublicKey = publicKey
 

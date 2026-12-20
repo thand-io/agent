@@ -362,45 +362,62 @@ func TestKeyParsing(t *testing.T) {
 	assert.Error(t, err)
 }
 
-func TestBuildRuntime(t *testing.T) {
-	_, priv, err := ed25519.GenerateKey(rand.Reader)
+func TestBuildServerRuntimeDerivesAStableKeyFromTheSecret(t *testing.T) {
+	store := NewMemoryAgentKeyStore()
+	a, err := BuildServerRuntime(Config{}, "server-secret", store)
 	require.NoError(t, err)
-	seed := base64.StdEncoding.EncodeToString(priv.Seed())
-	pubPEM, err := EncodePublicKey(priv.Public().(ed25519.PublicKey))
+	b, err := BuildServerRuntime(Config{}, "server-secret", store)
 	require.NoError(t, err)
+	assert.Equal(t, a.Signer.KeyID(), b.Signer.KeyID(), "servers sharing a secret share the grant key")
+	assert.Nil(t, a.Verifier)
+	assert.Nil(t, a.DeviceKey, "servers hold no agent key")
 
-	server, err := BuildRuntime(Config{SigningKey: seed}, true)
+	other, err := BuildServerRuntime(Config{}, "another-secret", store)
 	require.NoError(t, err)
-	require.NotNil(t, server.Signer)
-	assert.Nil(t, server.Verifier)
+	assert.NotEqual(t, a.Signer.KeyID(), other.Signer.KeyID())
 
-	_, err = BuildRuntime(Config{Required: true}, true)
-	assert.ErrorContains(t, err, "no grant signing key")
+	_, err = BuildServerRuntime(Config{}, "", store)
+	assert.Error(t, err)
+}
 
+func TestBuildAgentRuntimeCreatesItsKeyAndPinsTheServerKey(t *testing.T) {
 	dir := t.TempDir()
-	device, err := BuildRuntime(Config{
-		TrustedKeys:    []string{pubPEM},
-		DeviceKeyFile:  filepath.Join(dir, "device.pem"),
-		UsedGrantsFile: filepath.Join(dir, "used.json"),
-	}, false)
+	agent, err := BuildAgentRuntime(Config{}, dir)
 	require.NoError(t, err)
-	require.NotNil(t, device.Verifier)
-	require.NotNil(t, device.DeviceKey)
-	require.NotNil(t, device.Used)
-	assert.Nil(t, device.Signer, "devices never hold the grant signing key")
+	require.NotNil(t, agent.DeviceKey)
+	require.NotNil(t, agent.Used)
+	assert.Nil(t, agent.Verifier, "nothing is pinned before registration")
+	assert.Nil(t, agent.Signer, "agents never hold the grant signing key")
 
-	again, err := BuildRuntime(Config{
-		TrustedKeys:   []string{pubPEM},
-		DeviceKeyFile: filepath.Join(dir, "device.pem"),
-	}, false)
+	again, err := BuildAgentRuntime(Config{}, dir)
 	require.NoError(t, err)
-	assert.Equal(t, device.DeviceKey.KeyID(), again.DeviceKey.KeyID(), "the device key is reused across restarts")
+	assert.Equal(t, agent.DeviceKey.KeyID(), again.DeviceKey.KeyID(), "the agent key is reused across restarts")
 
-	_, err = BuildRuntime(Config{Required: true}, false)
-	assert.ErrorContains(t, err, "no trusted grant keys")
-
-	optedOut, err := BuildRuntime(Config{}, false)
+	server, err := BuildServerRuntime(Config{}, "server-secret", nil)
 	require.NoError(t, err)
-	assert.Nil(t, optedOut.DeviceKey)
-	assert.Nil(t, optedOut.Used)
+	serverKey, err := server.ServerPublicKey()
+	require.NoError(t, err)
+
+	pinned, err := agent.WithServerKey(serverKey)
+	require.NoError(t, err)
+	require.NotNil(t, pinned.Verifier)
+	assert.Nil(t, agent.Verifier, "pinning returns a new runtime")
+
+	restarted, err := BuildAgentRuntime(Config{}, dir)
+	require.NoError(t, err)
+	require.NotNil(t, restarted.Verifier, "the pin survives a restart")
+
+	_, err = pinned.WithServerKey(serverKey)
+	require.NoError(t, err, "the same key again is fine")
+
+	rogue, err := BuildServerRuntime(Config{}, "another-secret", nil)
+	require.NoError(t, err)
+	rogueKey, err := rogue.ServerPublicKey()
+	require.NoError(t, err)
+	_, err = pinned.WithServerKey(rogueKey)
+	assert.ErrorIs(t, err, ErrServerKeyChanged)
+
+	stillPinned, err := LoadPinnedServerKey(dir)
+	require.NoError(t, err)
+	assert.True(t, stillPinned.Equal(server.Signer.PublicKey()), "a changed key never replaces the pin")
 }

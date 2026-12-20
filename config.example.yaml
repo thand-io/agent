@@ -40,18 +40,11 @@ services:
     # Signed grants for device-targeted work (local sudo). See
     # docs/configuration/local-sudo.md#signed-grants.
     # grants:
-    #   # Server only: Ed25519 key that signs grants. Never give it to devices.
-    #   # openssl genpkey -algorithm ed25519 -out grant-signing.pem
-    #   signing_key_file: "/etc/thand/grant-signing.pem"
-    #   # Server only: each agent's attestation key (thand config device-key),
-    #   # keyed by its system identifier (thand config device-id or THAND_AGENT_ID).
-    #   device_keys:
-    #     "11111111-2222-3333-4444-555555555555": "-----BEGIN PUBLIC KEY-----\n...\n-----END PUBLIC KEY-----"
-    #   # Devices only: the server's public key, pinned at enrollment.
-    #   # openssl pkey -in grant-signing.pem -pubout
-    #   trusted_keys:
-    #     - "-----BEGIN PUBLIC KEY-----\n...\n-----END PUBLIC KEY-----"
-    #   # Refuse device work without a grant / device results without an attestation.
+    #   # Signed grants need no keys in config. The server derives its grant
+    #   # key from the server secret; each agent creates its own key and
+    #   # enrolls it when it registers, if the logged-in user may request a
+    #   # role that runs on an agent.
+    #   # Refuse agent work for agents that have not enrolled a key.
     #   required: false
 
 # Server Configuration
