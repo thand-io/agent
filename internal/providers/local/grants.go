@@ -52,6 +52,19 @@ func (p *localProvider) selfDeviceID() string {
 	return common.GetDeviceID().String()
 }
 
+// selfSystemID is the identifier this agent's system workflow and task queue
+// run under, which is what the server's routing resolves and names in a
+// grant. It is the device ID unless THAND_AGENT_ID overrides it.
+func (p *localProvider) selfSystemID() string {
+	if p.systemID != nil {
+		return strings.TrimSpace(p.systemID())
+	}
+	if p.deviceID != nil {
+		return strings.TrimSpace(p.deviceID())
+	}
+	return common.GetClientIdentifier().String()
+}
+
 // checkGrant is the first thing a device does with routed work: it decides
 // whether this device should act on the request at all.
 //
@@ -136,7 +149,7 @@ func (p *localProvider) checkGrant(
 	grant, err := rt.Verifier.Verify(envelope, grants.Expectation{
 		Action:        action,
 		GrantID:       grantID,
-		DeviceID:      self,
+		DeviceID:      p.selfSystemID(),
 		Provider:      p.GetIdentifier(),
 		RequestDigest: digest,
 		Now:           now,
@@ -172,8 +185,7 @@ func (p *localProvider) checkGrant(
 }
 
 // bindGrantToExecution checks that the Temporal execution running this
-// activity is the child workflow the server would have started for the
-// grant. The workflow ID comes from the Temporal service, not the payload, so
+// activity is the child workflow the server issued the grant in. The workflow ID comes from the Temporal service, not the payload, so
 // a copied grant cannot be used from a workflow with another ID.
 func bindGrantToExecution(ctx context.Context, action grants.Action, grant *grants.Grant) (string, error) {
 	if ctx == nil || !activity.IsActivity(ctx) {
@@ -184,19 +196,10 @@ func bindGrantToExecution(ctx context.Context, action grants.Action, grant *gran
 	info := activity.GetInfo(ctx)
 	workflowID := info.WorkflowExecution.ID
 
-	operation := "authorizeRole"
-	if action == grants.ActionRevoke {
-		operation = "revokeRole"
-	}
-	expected := models.CreateChildWorkflowIDForEntry(grant.WorkflowID, operation, grant.ID)
-
-	matches := workflowID == expected
-	if !matches && action == grants.ActionRevoke {
-		// Revocation retries use "<id>_retry_<n>" child workflow IDs.
-		matches = strings.HasPrefix(workflowID, expected+"_retry_")
-	}
-	if !matches {
-		return "", fmt.Errorf("%w: running in workflow %q, grant is for %q", grants.ErrMismatch, workflowID, expected)
+	// The server issues each grant inside the authorize or revoke child
+	// workflow that sends the work, for that workflow's own ID.
+	if workflowID != grant.WorkflowID {
+		return "", fmt.Errorf("%w: running in workflow %q, grant is for %q", grants.ErrMismatch, workflowID, grant.WorkflowID)
 	}
 	return workflowID + "/" + info.WorkflowExecution.RunID, nil
 }
@@ -240,7 +243,7 @@ func (p *localProvider) attest(
 	attestation := grants.Attestation{
 		GrantID:      grantID,
 		Action:       action,
-		DeviceID:     p.selfDeviceID(),
+		DeviceID:     p.selfSystemID(),
 		Outcome:      outcome,
 		ResultDigest: resultDigest,
 		IssuedAt:     rt.Clock().UTC(),

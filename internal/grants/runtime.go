@@ -17,6 +17,10 @@ import (
 //	signing_key / signing_key_file: Ed25519 private key that signs grants.
 //	Generate one with `openssl genpkey -algorithm ed25519 -out grant-signing.pem`.
 //	Keep it on the server only; it must never reach a device.
+//	device_keys: each agent's attestation public key, keyed by the system
+//	identifier the agent's system workflow runs under (its client
+//	identifier, which `thand config device-id` prints unless THAND_AGENT_ID
+//	overrides it). Pinned here by an operator, not learned from Temporal.
 //
 // Device (agent or client):
 //
@@ -24,26 +28,30 @@ import (
 //	Get them with `openssl pkey -in grant-signing.pem -pubout`.
 //	device_key_file: where the device keeps its own attestation key (created
 //	on first start). `thand config device-key` prints its public key for the
-//	device definition.
+//	server's device_keys.
 //
-// required: when true, a server refuses to plan device work it cannot sign
+// required: when true, a server refuses to route agent work it cannot sign
 // and refuses device results it cannot verify, and a device refuses device
 // work that carries no grant. When false (the default, for rollout) missing
 // grants and attestations are logged and allowed, but a grant or attestation
 // that is present and wrong is always refused.
 type Config struct {
-	SigningKey     string   `mapstructure:"signing_key" json:"-" yaml:"signing_key,omitempty"`
-	SigningKeyFile string   `mapstructure:"signing_key_file" json:"-" yaml:"signing_key_file,omitempty"`
-	TrustedKeys    []string `mapstructure:"trusted_keys" json:"trusted_keys,omitempty" yaml:"trusted_keys,omitempty"`
-	DeviceKeyFile  string   `mapstructure:"device_key_file" json:"-" yaml:"device_key_file,omitempty"`
-	UsedGrantsFile string   `mapstructure:"used_grants_file" json:"-" yaml:"used_grants_file,omitempty"`
-	Required       bool     `mapstructure:"required" json:"required,omitempty" yaml:"required,omitempty"`
+	SigningKey     string            `mapstructure:"signing_key" json:"-" yaml:"signing_key,omitempty"`
+	SigningKeyFile string            `mapstructure:"signing_key_file" json:"-" yaml:"signing_key_file,omitempty"`
+	TrustedKeys    []string          `mapstructure:"trusted_keys" json:"trusted_keys,omitempty" yaml:"trusted_keys,omitempty"`
+	DeviceKeys     map[string]string `mapstructure:"device_keys" json:"device_keys,omitempty" yaml:"device_keys,omitempty"`
+	DeviceKeyFile  string            `mapstructure:"device_key_file" json:"-" yaml:"device_key_file,omitempty"`
+	UsedGrantsFile string            `mapstructure:"used_grants_file" json:"-" yaml:"used_grants_file,omitempty"`
+	Required       bool              `mapstructure:"required" json:"required,omitempty" yaml:"required,omitempty"`
 }
 
 // Runtime is the grant configuration a process runs with.
 type Runtime struct {
 	// Signer signs grants. Set on servers only.
 	Signer *Signer
+	// DeviceKeys are the pinned agent attestation keys, by system
+	// identifier. Set on servers only.
+	DeviceKeys map[string]ed25519.PublicKey
 	// Verifier checks grants. Set on devices that trust a server key.
 	Verifier *Verifier
 	// DeviceKey signs attestations. Set on devices.
@@ -116,6 +124,17 @@ func BuildRuntime(cfg Config, server bool) (*Runtime, error) {
 		} else if cfg.Required {
 			return nil, fmt.Errorf("grants.required is set but no grant signing key is configured")
 		}
+		for id, text := range cfg.DeviceKeys {
+			id = strings.ToLower(strings.TrimSpace(id))
+			key, err := ParsePublicKey(text)
+			if err != nil {
+				return nil, fmt.Errorf("grants.device_keys[%s]: %w", id, err)
+			}
+			if rt.DeviceKeys == nil {
+				rt.DeviceKeys = make(map[string]ed25519.PublicKey, len(cfg.DeviceKeys))
+			}
+			rt.DeviceKeys[id] = key
+		}
 		return rt, nil
 	}
 
@@ -164,4 +183,17 @@ func DeviceKeyPath(cfg Config) string {
 		return path
 	}
 	return filepath.Join(DefaultStateDir(), "device-key.pem")
+}
+
+// DevicePublicKey returns the pinned attestation key for a system identifier,
+// PEM-encoded, or "" when none is pinned.
+func (r *Runtime) DevicePublicKey(systemID string) (string, error) {
+	if r == nil || len(r.DeviceKeys) == 0 {
+		return "", nil
+	}
+	key, ok := r.DeviceKeys[strings.ToLower(strings.TrimSpace(systemID))]
+	if !ok {
+		return "", nil
+	}
+	return EncodePublicKey(key)
 }

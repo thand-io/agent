@@ -95,6 +95,8 @@ type localProvider struct {
 	grants *grants.Runtime
 	// deviceID overrides this machine's device ID (tests).
 	deviceID func() string
+	// systemID overrides the system identifier (tests).
+	systemID func() string
 }
 
 type sudoersEnforcer struct {

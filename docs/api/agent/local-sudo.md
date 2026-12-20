@@ -8,6 +8,9 @@ nav_order: 5
 
 # Local Sudo
 
+> **Note.** This branch now carries the macOS privilege broker, localbroker and the local sudo provider only. The sections below that describe device policy (`devices:`), the Temporal device-route and device-definition registries, execution planning, `local-presence` approvals and `local-notification` routing describe a design that was taken out of this branch. Routing work to the right machine is being rebuilt in thand-io/agent#340, and these docs will be updated there.
+
+
 Local sudo lets thand request short-lived privileged access on a specific registered device.
 
 Use this feature when you want a normal thand approval workflow to grant temporary local administrative access on a machine that is running a thand agent.

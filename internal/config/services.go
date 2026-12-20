@@ -1,7 +1,6 @@
 package config
 
 import (
-	"context"
 	"fmt"
 
 	"github.com/sirupsen/logrus"
@@ -28,11 +27,7 @@ func (c *Config) GetServices() models.ServicesClientImpl {
 func (c *Config) SetupTemporal() error {
 	if c.servicesClient != nil && c.servicesClient.GetTemporal() != nil {
 
-		logrus.Infoln("Setting up temporal services...")
-
-		if !c.IsServer() && !c.IsAgent() {
-			return fmt.Errorf("temporal services can only be set up in server or agent mode")
-		}
+		logrus.Infoln("Setting up temporal workflows and activities...")
 
 		// Register workflows
 		err := c.registerTemporalWorkflows()
@@ -44,10 +39,6 @@ func (c *Config) SetupTemporal() error {
 		err = c.registerTemporalActivities()
 		if err != nil {
 			return fmt.Errorf("registering temporal activities: %w", err)
-		}
-
-		if err := c.EnsureProviderTemporalBindings(); err != nil {
-			return fmt.Errorf("registering provider temporal bindings: %w", err)
 		}
 
 		return nil
@@ -63,23 +54,19 @@ func (c *Config) StartTemporalWorkers() error {
 		return nil
 	}
 
-	if !c.IsServer() {
-		return nil
-	}
-
 	if err := c.servicesClient.GetTemporal().StartWorkers(); err != nil {
 		return fmt.Errorf("starting temporal workers: %w", err)
 	}
 
-	// Device registry workflow management calls GetClient(), which blocks
-	// until workers have started. Run after StartWorkers so the client is
-	// ready, instead of during registration in SetupTemporal where it would
-	// deadlock.
-	if err := c.EnsureDeviceRegistryWorkflows(context.Background()); err != nil {
-		return fmt.Errorf("ensuring device registries: %w", err)
-	}
-	if err := c.PublishConfiguredDeviceDefinitions(context.Background()); err != nil {
-		return fmt.Errorf("publishing device definitions: %w", err)
+	// Start the long-running per-system server/agent workflow only after
+	// workers are running. When worker versioning is enabled, the pinned
+	// deployment version is only registered with the Temporal server once
+	// the worker has polled the task queue, so submitting a pinned workflow
+	// before that point fails with "Pinned version ... is not present in
+	// task queue". GetClient() on the temporal service blocks until version
+	// registration completes, making this safe.
+	if err := c.StartSystemWorkflow(); err != nil {
+		return fmt.Errorf("starting system workflow: %w", err)
 	}
 
 	return nil

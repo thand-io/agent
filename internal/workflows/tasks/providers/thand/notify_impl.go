@@ -9,10 +9,13 @@ import (
 	"github.com/thand-io/agent/internal/common"
 	"github.com/thand-io/agent/internal/models"
 	emailProvider "github.com/thand-io/agent/internal/providers/email"
-	localnotification "github.com/thand-io/agent/internal/providers/localnotification"
+	localNotificationProvider "github.com/thand-io/agent/internal/providers/localnotification"
+	localPresenceProvider "github.com/thand-io/agent/internal/providers/localpresence"
 	slackProvider "github.com/thand-io/agent/internal/providers/slack"
 	thandFunction "github.com/thand-io/agent/internal/workflows/functions/providers/thand"
 )
+
+const defaultLocalNotificationTitle = "Workflow Notification"
 
 type NotifierImpl interface {
 	GetProviderName() string
@@ -22,18 +25,13 @@ type NotifierImpl interface {
 }
 
 type defaultNotifierImpl struct {
-	req          thandFunction.NotifierRequest
-	elevationReq *models.ElevateRequestInternal
+	req thandFunction.NotifierRequest
 }
 
-func NewDefaultNotifierImpl(req thandFunction.NotifierRequest, elevationReq ...*models.ElevateRequestInternal) NotifierImpl {
-	notifier := &defaultNotifierImpl{
+func NewDefaultNotifierImpl(req thandFunction.NotifierRequest) NotifierImpl {
+	return &defaultNotifierImpl{
 		req: req,
 	}
-	if len(elevationReq) > 0 {
-		notifier.elevationReq = elevationReq[0]
-	}
-	return notifier
 }
 
 func (d *defaultNotifierImpl) GetRecipients() []string {
@@ -63,22 +61,14 @@ func (d *defaultNotifierImpl) GetPayload(toIdentity *models.Identity) models.Not
 		return d.GetSlackPayload(toIdentity)
 	} else if strings.HasPrefix(d.GetProviderName(), emailProvider.EmailProviderName) {
 		return d.GetEmailPayload(toIdentity)
-	} else if strings.Compare(d.GetProviderName(), localnotification.ProviderName) == 0 {
-		return d.GetLocalNotificationPayload()
+	} else if strings.Compare(d.GetProviderName(), localNotificationProvider.ProviderName) == 0 {
+		return d.GetLocalNotificationPayload(toIdentity)
+	} else if strings.Compare(d.GetProviderName(), localPresenceProvider.ProviderName) == 0 {
+		return d.GetLocalPresencePayload(toIdentity)
 	} else {
 		return models.NotificationRequest{}
 	}
 
-}
-
-func (d *defaultNotifierImpl) GetLocalNotificationPayload() models.NotificationRequest {
-	return localNotificationPayload(
-		d.req,
-		d.elevationReq,
-		"Thand notification",
-		d.req.Message,
-		"",
-	)
 }
 
 func (d *defaultNotifierImpl) GetEmailPayload(toIdentity *models.Identity) models.NotificationRequest {
@@ -137,6 +127,86 @@ func (d *defaultNotifierImpl) GetSlackPayload(toIdentity *models.Identity) model
 
 	if err != nil {
 		logrus.WithError(err).Error("Failed to convert slack request")
+		return models.NotificationRequest{}
+	}
+
+	return notificationPayload
+}
+
+// GetLocalNotificationPayload renders a NotifierRequest as a macOS local
+// notification payload. The notifier message becomes the body and the
+// recipient identity becomes the target device, mirroring the email/slack
+// pattern. Title falls back to a generic workflow notification subject so the
+// caller can issue a short alert without crafting a structured payload.
+func (d *defaultNotifierImpl) GetLocalNotificationPayload(toIdentity *models.Identity) models.NotificationRequest {
+	return BuildLocalNotificationPayload(toIdentity, defaultLocalNotificationTitle, "Open Thand for details")
+}
+
+// GetLocalPresencePayload renders a NotifierRequest as a local-presence
+// challenge. The notifier message is surfaced as the Touch ID prompt and the
+// recipient becomes the target device. Callers using local-presence as a
+// notifier are issuing a fire-and-forget challenge; the approval result is
+// logged by the provider but not returned through the notifier interface.
+func (d *defaultNotifierImpl) GetLocalPresencePayload(toIdentity *models.Identity) models.NotificationRequest {
+	return BuildLocalPresencePayload(toIdentity, "Approve request")
+}
+
+// BuildLocalNotificationPayload constructs a NotificationRequest for the
+// local-notification provider from a title + body pair. The title is
+// required by the provider so callers must supply a non-empty value;
+// passing an empty title here causes the provider to reject the payload
+// with a non-retryable application error.
+func BuildLocalNotificationPayload(toIdentity *models.Identity, title, body string) models.NotificationRequest {
+	if len(strings.TrimSpace(title)) == 0 {
+		title = defaultLocalNotificationTitle
+	}
+
+	localReq := models.LocalNotificationRequest{
+		DeviceID: toIdentity.GetEmail(),
+		Title:    title,
+		Body:     body,
+	}
+
+	var notificationPayload models.NotificationRequest
+	if err := common.ConvertInterfaceToInterface(localReq, &notificationPayload); err != nil {
+		logrus.WithError(err).Error("Failed to convert local notification request")
+		return models.NotificationRequest{}
+	}
+
+	return notificationPayload
+}
+
+// BuildLocalPresencePayload constructs a NotificationRequest for the
+// local-presence provider. The prompt is shown to the user during the
+// Touch ID / passkey challenge and is the only user-visible string the
+// notifier surface offers, so callers should pass a short human-readable
+// summary of the action being authorized.
+func BuildLocalPresencePayload(toIdentity *models.Identity, prompt string) models.NotificationRequest {
+	return BuildLocalPresenceApprovalPayload(toIdentity, prompt, nil)
+}
+
+// BuildLocalPresenceApprovalPayload is the approval-flow variant of
+// BuildLocalPresencePayload. When signalTarget is non-nil, the provider
+// will deliver the broker's approve/deny outcome to the originating
+// workflow via the registered signal-workflow activity — matching the way
+// slack/email approval URLs signal the same listener. Pass a nil
+// signalTarget for fire-and-forget challenges (form/authorize/revoke
+// notifiers) where no workflow listener is waiting.
+func BuildLocalPresenceApprovalPayload(
+	toIdentity *models.Identity,
+	prompt string,
+	signalTarget *models.LocalPresenceSignalTarget,
+) models.NotificationRequest {
+	presenceReq := models.LocalPresenceApprovalRequest{
+		DeviceID:     toIdentity.GetEmail(),
+		TaskName:     thandFunction.ThandNotifyFunction,
+		Prompt:       prompt,
+		SignalTarget: signalTarget,
+	}
+
+	var notificationPayload models.NotificationRequest
+	if err := common.ConvertInterfaceToInterface(presenceReq, &notificationPayload); err != nil {
+		logrus.WithError(err).Error("Failed to convert local presence request")
 		return models.NotificationRequest{}
 	}
 

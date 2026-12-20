@@ -9,7 +9,7 @@ import (
 )
 
 // grantRequestShape is everything in an authorize request that changes what a
-// device would do. The server hashes it into the grant at planning time; the
+// device would do. The server hashes it into the grant before routing the work; the
 // device hashes the request it received and refuses it if the two differ.
 type grantRequestShape struct {
 	Provider string         `json:"provider"`

@@ -11,6 +11,11 @@ import (
 	"time"
 
 	"github.com/thand-io/agent/internal/common"
+	"github.com/thand-io/agent/internal/grants"
+	sdkConstants "github.com/thand-io/agent/sdk/constants"
+
+	// thandFunction "github.com/thand-io/agent/internal/workflows/functions/providers/thand"
+
 	"go.temporal.io/sdk/temporal"
 	"go.temporal.io/sdk/workflow"
 )
@@ -38,7 +43,7 @@ type SynchronizeResponse struct {
 }
 
 // BaseProvider provides a base implementation of the ProviderImpl interface
-func (b *BaseProvider) RegisterWorkflows() any {
+func (b *BaseProvider) RegisterWorkflows(runtime sdkConstants.Mode) any {
 	return nil
 }
 
@@ -46,16 +51,13 @@ func CreateTemporalWorkflowIdentifier(workflowName string) string {
 	return strings.ToLower(fmt.Sprintf("%s-%s", common.GetClientIdentifier(), workflowName))
 }
 
-// CreateExecutionPlanEntryID generates a stable identifier for a single provider
-// execution plan entry. It is derived from the same composite request shape used
-// for child workflow IDs so retries map back to the same logical authorization.
-func CreateExecutionPlanEntryID(parentWorkflowID, provider string, req *WorkflowRoleRequest) string {
-	// Build composite identifier similar to CompositeRoleWorkflowIdentifier
-	// but using the data available in WorkflowRoleRequest
-	parts := []string{
-		parentWorkflowID,
-		provider,
-	}
+// CreateChildWorkflowIDFromRole generates a unique child workflow ID by hashing a composite
+// identifier built from provider, role, identity, tenant, and parent workflow ID.
+// This ensures uniqueness across different identities/tenants requesting the same role.
+// Format: parentWorkflowID_operation_hash
+func CreateChildWorkflowIDFromRole(parentWorkflowID, operation, provider string, req *WorkflowRoleRequest) string {
+
+	parts := []string{}
 
 	if req.Role != nil {
 		parts = append(parts, req.Role.Identifier)
@@ -65,13 +67,27 @@ func CreateExecutionPlanEntryID(parentWorkflowID, provider string, req *Workflow
 
 	parts = append(parts, req.Identity)
 
-	if len(req.DeviceID) > 0 {
-		parts = append(parts, req.DeviceID)
-	}
-
 	if len(req.Tenant) > 0 {
 		parts = append(parts, req.Tenant)
 	}
+
+	return CreateChildWorkflowID(
+		parentWorkflowID,
+		operation,
+		provider,
+		parts...,
+	)
+}
+
+func CreateChildWorkflowID(parentWorkflowID, operation, provider string, newParts ...string) string {
+	// Build composite identifier similar to CompositeRoleWorkflowIdentifier
+	// but using the data available in WorkflowRoleRequest
+	parts := []string{
+		parentWorkflowID,
+		provider,
+	}
+
+	parts = append(parts, newParts...)
 
 	// Create composite string
 	composite := strings.Join(parts, ":")
@@ -80,19 +96,7 @@ func CreateExecutionPlanEntryID(parentWorkflowID, provider string, req *Workflow
 	hash := sha256.Sum256([]byte(composite))
 	hashStr := hex.EncodeToString(hash[:])[:12] // Use first 12 chars (48 bits)
 
-	return hashStr
-}
-
-// CreateChildWorkflowID generates a unique child workflow ID by hashing a composite
-// identifier built from provider, role, identity, tenant, and parent workflow ID.
-// This ensures uniqueness across different identities/tenants requesting the same role.
-// Format: parentWorkflowID_operation_hash
-func CreateChildWorkflowID(parentWorkflowID, operation, provider string, req *WorkflowRoleRequest) string {
-	return CreateChildWorkflowIDForEntry(parentWorkflowID, operation, CreateExecutionPlanEntryID(parentWorkflowID, provider, req))
-}
-
-func CreateChildWorkflowIDForEntry(parentWorkflowID, operation, entryID string) string {
-	return fmt.Sprintf("%s_%s_%s", parentWorkflowID, operation, entryID)
+	return fmt.Sprintf("%s_%s_%s", parentWorkflowID, operation, hashStr)
 }
 
 // runSyncLoop runs a single synchronization capability inside a Temporal workflow
@@ -130,7 +134,7 @@ func runSyncLoop[Req SynchronizeRequestImpl, Resp SynchronizeResponseImpl](
 	// even when thousands of pages are produced.
 	var patchPayloads []Resp
 
-	err := paginatedSync(provider, activityMethod, req,
+	err := paginatedSync(provider, req,
 		// executePage: run the local activity and return the deserialized response.
 		func(r Req) (Resp, error) {
 			var resp Resp
@@ -300,14 +304,11 @@ func CreateProviderSynchronizeWorkflow(provider Provider) func(workflow.Context,
 }
 
 type WorkflowRoleRequest struct {
-	WorkflowID       string         `json:"workflow_id"` // ID of the workflow for which the role is being authorized
-	DeviceID         string         `json:"device_id,omitempty"`
-	Tenant           string         `json:"tenant,omitempty"` // Optional tenant ID for multi-account providers
-	Identity         string         `json:"identity"`         // User or group identifier
-	ResolvedIdentity *Identity      `json:"resolved_identity,omitempty"`
-	Role             *Role          `json:"role"`
-	Duration         *time.Duration `json:"duration,omitempty"` // Optional duration for temporary access
-	Metadata         map[string]any `json:"metadata,omitempty"`
+	WorkflowID string         `json:"workflow_id"`      // ID of the workflow for which the role is being authorized
+	Tenant     string         `json:"tenant,omitempty"` // Optional tenant ID for multi-account providers
+	Identity   string         `json:"identity"`         // User or group identifier
+	Role       *Role          `json:"role"`
+	Duration   *time.Duration `json:"duration,omitempty"` // Optional duration for temporary access
 }
 
 // IsValid checks if any of the fields are nil
@@ -332,49 +333,181 @@ func (r *WorkflowRoleRequest) GetDuration() *time.Duration {
 	return r.Duration
 }
 
-// CreateProviderAuthorizeRoleWorkflow returns a workflow function that captures
-// the live provider instance via closure. The child workflow receives a fully
-// materialized AuthorizeRoleRequest (built at execution-planning time) so it
-// can delegate directly to provider.AuthorizeRole without any workflow-side
-// config lookups.
-func CreateProviderAuthorizeRoleWorkflow(provider Provider) func(workflow.Context, AuthorizeRoleRequest) (*AuthorizeRoleResponse, error) {
-	return func(ctx workflow.Context, req AuthorizeRoleRequest) (*AuthorizeRoleResponse, error) {
+// CreateProviderAuthorizeRoleWorkflow returns a workflow function that captures the
+// live provider instance via closure. The child workflow receives the Temporal
+// workflow.Context, dispatches a local activity to resolve the AuthorizeRoleRequest
+// (config/identity/tenant lookups and composite-role construction), and then
+// delegates to provider.AuthorizeRole — allowing the provider to dispatch activities,
+// use workflow.Go, and manage state just as it does in the primary workflow.
+func CreateProviderAuthorizeRoleWorkflow(provider Provider) func(workflow.Context, WorkflowRoleRequest) (*AuthorizeRoleResponse, error) {
+	return func(ctx workflow.Context, req WorkflowRoleRequest) (*AuthorizeRoleResponse, error) {
 
 		log := workflow.GetLogger(ctx)
 		log.Info("Starting authorize role workflow", "provider", provider.GetIdentifier())
 
-		log.Debug("Invoking provider authorize role",
+		// Resolve config/provider state via a registered local activity rather than
+		// workflow.SideEffect. This keeps mutable config reads outside workflow code,
+		// records the resolved request in history with a stable activity type name,
+		// and enables retry on transient failure.
+		activityName := CreateTemporalProviderWorkflowName(
+			provider.GetIdentifier(),
+			TemporalBuildAuthorizeRoleRequestActivityName,
+		)
+		lao := workflow.LocalActivityOptions{
+			StartToCloseTimeout: 30 * time.Second,
+			RetryPolicy: &temporal.RetryPolicy{
+				InitialInterval:    1 * time.Second,
+				BackoffCoefficient: 2.0,
+				MaximumInterval:    30 * time.Second,
+				MaximumAttempts:    5,
+			},
+		}
+		lctx := workflow.WithLocalActivityOptions(ctx, lao)
+
+		var authReq AuthorizeRoleRequest
+		if err := workflow.ExecuteLocalActivity(lctx, activityName, &req).Get(ctx, &authReq); err != nil {
+			log.Error("Failed to build authorize role request", "error", err)
+			return nil, err
+		}
+
+		log.Debug("Constructed authorize role request, invoking provider",
 			"provider", provider.GetIdentifier(),
-			"authorizeReq", req,
+			"authorizeReq", authReq,
 		)
 
-		return provider.AuthorizeRole(ctx, &req)
+		runtime := provider.GetCapabilities().Provisioning.Runtime
+		deviceCtx, target := resolveRuntime(
+			ctx,
+			runtime,
+			common.GetClientIdentifier().String(),
+		)
+
+		// Work routed to an agent carries a grant the server signs here, on
+		// the server's own task queue, for this workflow and this target.
+		var grant *deviceGrant
+		if runtime != sdkConstants.ModeServer {
+			var err error
+			if grant, err = issueDeviceGrant(ctx, grants.ActionAuthorize, provider.GetIdentifier(), target, &authReq, ""); err != nil {
+				return nil, err
+			}
+		}
+
+		// We can just execute this without an activity - as this is a handler
+		// that has several activities inside for all the operations
+		resp, err := provider.AuthorizeRole(deviceCtx, grant.request(&authReq))
+		if err != nil {
+			return nil, err
+		}
+		if err := grant.verify(grants.ActionAuthorize, attestationOf(resp), func() (string, error) {
+			return GrantAuthorizeResultDigest(resp)
+		}); err != nil {
+			return nil, err
+		}
+		return resp, nil
 	}
 }
 
+func attestationOf(resp *AuthorizeRoleResponse) *grants.Envelope {
+	if resp == nil {
+		return nil
+	}
+	return resp.Attestation
+}
+
 type WorkflowRevokeRoleRequest struct {
-	RevokeRoleRequest     *RevokeRoleRequest
+	RevokeRoleRequest     *WorkflowRoleRequest
 	AuthorizeRoleResponse *AuthorizeRoleResponse
 }
 
 // CreateProviderRevokeRoleWorkflow returns a workflow function that captures the
-// live provider instance via closure for revocation operations. The child
-// workflow receives a fully materialized RevokeRoleRequest (built at
-// execution-planning / hydration time) so it can delegate directly to
-// provider.RevokeRole without any workflow-side config lookups.
+// live provider instance via closure for revocation operations.
 func CreateProviderRevokeRoleWorkflow(provider Provider) func(workflow.Context, WorkflowRevokeRoleRequest) (*RevokeRoleResponse, error) {
 	return func(ctx workflow.Context, req WorkflowRevokeRoleRequest) (*RevokeRoleResponse, error) {
 
 		log := workflow.GetLogger(ctx)
 		log.Info("Starting revoke role workflow", "provider", provider.GetIdentifier())
 
-		log.Debug("Invoking provider revoke role",
+		var authReq *AuthorizeRoleRequest
+		if req.RevokeRoleRequest != nil {
+			// Resolve config/provider state via a registered local activity. See
+			// CreateProviderAuthorizeRoleWorkflow for the full rationale.
+			activityName := CreateTemporalProviderWorkflowName(
+				provider.GetIdentifier(),
+				TemporalBuildAuthorizeRoleRequestActivityName,
+			)
+			lao := workflow.LocalActivityOptions{
+				StartToCloseTimeout: 30 * time.Second,
+				RetryPolicy: &temporal.RetryPolicy{
+					InitialInterval:    1 * time.Second,
+					BackoffCoefficient: 2.0,
+					MaximumInterval:    30 * time.Second,
+					MaximumAttempts:    5,
+				},
+			}
+			lctx := workflow.WithLocalActivityOptions(ctx, lao)
+
+			var result AuthorizeRoleRequest
+			if err := workflow.ExecuteLocalActivity(lctx, activityName, req.RevokeRoleRequest).Get(ctx, &result); err != nil {
+				log.Error("Failed to build authorize role request for revocation", "error", err)
+				return nil, err
+			}
+			authReq = &result
+		}
+
+		revokeReq := &RevokeRoleRequest{
+			AuthorizeRoleRequest:  authReq,
+			AuthorizeRoleResponse: req.AuthorizeRoleResponse,
+		}
+
+		log.Debug("Constructed revoke role request, invoking provider",
 			"provider", provider.GetIdentifier(),
-			"revokeReq", req.RevokeRoleRequest,
+			"revokeReq", revokeReq,
 		)
 
-		return provider.RevokeRole(ctx, req.RevokeRoleRequest)
+		runtime := provider.GetCapabilities().Provisioning.Runtime
+		deviceCtx, target := resolveRuntime(
+			ctx,
+			runtime,
+			common.GetClientIdentifier().String(),
+		)
+
+		// A revoke gets its own grant, for this revoke workflow, naming the
+		// lease the authorize created.
+		var grant *deviceGrant
+		if runtime != sdkConstants.ModeServer {
+			var err error
+			if grant, err = issueDeviceGrant(ctx, grants.ActionRevoke, provider.GetIdentifier(), target, revokeReq.AuthorizeRoleRequest, leaseGrantID(req.AuthorizeRoleResponse)); err != nil {
+				return nil, err
+			}
+			revokeReq.AuthorizeRoleRequest = grant.request(revokeReq.AuthorizeRoleRequest)
+		}
+
+		// We can just execute this without an activity - as this is a handler
+		// that has several activities inside for all the operations
+		resp, err := provider.RevokeRole(deviceCtx, revokeReq)
+		if err != nil {
+			return nil, err
+		}
+		var attestation *grants.Envelope
+		if resp != nil {
+			attestation = resp.Attestation
+		}
+		if err := grant.verify(grants.ActionRevoke, attestation, func() (string, error) {
+			return GrantRevokeResultDigest(grant.issued.GrantID)
+		}); err != nil {
+			return nil, err
+		}
+		return resp, nil
 	}
+}
+
+// leaseGrantID returns the grant ID an authorize recorded in its response.
+func leaseGrantID(resp *AuthorizeRoleResponse) string {
+	if resp == nil || resp.Metadata == nil {
+		return ""
+	}
+	id, _ := resp.Metadata["grant_id"].(string)
+	return strings.TrimSpace(id)
 }
 
 // CreateAuthorizeRoleRequest builds an AuthorizeRoleRequest from a WorkflowRoleRequest by resolving identity and tenant information, validating the requested role, and materializing any composite role configuration for the given provider.
@@ -386,17 +519,13 @@ func CreateAuthorizeRoleRequest(
 ) (*AuthorizeRoleRequest, error) {
 
 	// Get the user identity from the request
-	identity := req.ResolvedIdentity
-	var err error
-	if identity == nil {
-		identity, err = cfg.GetIdentity(req.Identity)
-		if err != nil {
-			identity = &Identity{
-				ID: req.Identity,
-				User: &User{
-					Email: req.Identity,
-				},
-			}
+	identity, err := cfg.GetIdentity(req.Identity)
+	if err != nil {
+		identity = &Identity{
+			ID: req.Identity,
+			User: &User{
+				Email: req.Identity,
+			},
 		}
 	}
 
@@ -437,13 +566,54 @@ func CreateAuthorizeRoleRequest(
 		Tenant:   tenant,
 		Role:     compositeRole,
 		Duration: req.Duration,
-		Metadata: maps.Clone(req.Metadata),
 	}, nil
 }
 
-// validateRoleAndBuildOutput validates the role and builds the initial model
-// output. It is used during request materialization, so it must stay as a pure
-// computation over the provided inputs.
+type WorkflowNotifyRequest struct {
+	WorkflowID string              `json:"workflow_id"` // ID of the workflow for which the role is being authorized
+	Recipient  string              `json:"recipient"`
+	Payload    NotificationRequest `json:"request"`
+}
+
+type WorkflowNotifyResponse struct {
+}
+
+// CreateProviderNotifyWorkflow
+// the notify workflow is being executed outside of the request auth/revoke auth
+// so it may not have access to the local providers.
+//
+// The workflow forwards the workflow.Context (which satisfies ProviderContext)
+// to provider.SendNotification. Providers that wrap the underlying API call
+// as a Temporal activity (email, slack, local.notification) detect the
+// workflow context and dispatch via ExecuteActivity for retry/replay
+// determinism. This mirrors CreateProviderAuthorizeRoleWorkflow.
+func CreateProviderNotifyWorkflow(provider Provider) func(workflow.Context, WorkflowNotifyRequest) (*WorkflowNotifyResponse, error) {
+	return func(ctx workflow.Context, req WorkflowNotifyRequest) (*WorkflowNotifyResponse, error) {
+
+		log := workflow.GetLogger(ctx)
+		log.Info("Starting notify workflow", "provider", provider.GetIdentifier())
+
+		if len(req.Recipient) == 0 {
+			return nil, fmt.Errorf("recipient is required for notification")
+		}
+
+		ctx = evaluateRuntime(
+			ctx,
+			provider.GetCapabilities().Notifier.Runtime,
+			req.Recipient, // Lookup based on identifier hugh@thand.io or hostname
+		)
+
+		if err := provider.SendNotification(ctx, req.Payload); err != nil {
+			log.Error("failed to send notification", "error", err)
+			return nil, err
+		}
+
+		return &WorkflowNotifyResponse{}, nil
+	}
+}
+
+// validateRoleAndBuildOutput validates the role and builds the initial model output
+// Careful: This function is called within a workflow.SideEffect, so it must be deterministic and cannot perform any Temporal operations (activities, child workflows, timers) or access non-deterministic data (current time, random numbers). It can only use the data passed in the parameters and perform pure computations.
 func validateRoleAndBuildOutput(
 	provider Provider,
 	elevateRequest ElevateRequestInternal,
@@ -461,4 +631,58 @@ func validateRoleAndBuildOutput(
 	}
 
 	return modelOutput, nil
+}
+
+func evaluateRuntime(
+	ctx workflow.Context,
+	runtime sdkConstants.Mode,
+	identifier string,
+) workflow.Context {
+	ctx, _ = resolveRuntime(ctx, runtime, identifier)
+	return ctx
+}
+
+// resolveRuntime is evaluateRuntime that also returns the system identifier
+// the work was routed to, or "" when it stays on this worker.
+func resolveRuntime(
+	ctx workflow.Context,
+	runtime sdkConstants.Mode,
+	identifier string,
+) (workflow.Context, string) {
+
+	log := workflow.GetLogger(ctx)
+
+	if runtime == sdkConstants.ModeServer {
+		log.Info("Evaluating server runtime for provider workflow", "identifier", identifier)
+		return ctx, ""
+	}
+
+	log.Info("Running system id activity")
+
+	lao := workflow.ActivityOptions{
+		StartToCloseTimeout: 30 * time.Second,
+		RetryPolicy: &temporal.RetryPolicy{
+			InitialInterval:    1 * time.Second,
+			BackoffCoefficient: 2.0,
+			MaximumInterval:    30 * time.Second,
+			MaximumAttempts:    5,
+		},
+	}
+
+	lctx := workflow.WithActivityOptions(ctx, lao)
+
+	var result string
+	if err := workflow.ExecuteActivity(
+		lctx,
+		TemporalLookupSystemIdentifierActivityName,
+		identifier,
+	).Get(ctx, &result); err != nil {
+		log.Error("Failed to look up a live system for the identifier", "error", err)
+		return ctx, ""
+	}
+
+	log.Info("found system id", "identifiter", result)
+
+	return workflow.WithTaskQueue(ctx, result), result
+
 }

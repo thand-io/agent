@@ -1,6 +1,9 @@
 package local
 
-import "github.com/thand-io/agent/internal/models"
+import (
+	"github.com/thand-io/agent/internal/models"
+	sdkConstants "github.com/thand-io/agent/sdk/constants"
+)
 
 var LocalCapabilities = models.NewProviderCapabilities().
 	WithPermissionsConfiguration(models.PermissionsConfiguration{
@@ -10,4 +13,14 @@ var LocalCapabilities = models.NewProviderCapabilities().
 		},
 		SupportsWildcards: true,
 	}).
-	WithDefaultProvisioningConfiguration()
+	WithProvisioningConfiguration(models.ProvisioningConfiguration{
+		Runtime: sdkConstants.ModeAgent,
+	}).
+	WithPermissionsConfiguration(models.PermissionsConfiguration{
+		// Runtime: sdkConstants.ModeAgent,
+	}).
+	WithRolesConfiguration(models.RolesConfiguration{
+		//
+	}).
+	WithDefaultProvisioningConfiguration().
+	WithDefaultTenantsConfiguration()

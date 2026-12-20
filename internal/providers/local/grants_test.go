@@ -18,7 +18,9 @@ import (
 	"go.temporal.io/sdk/workflow"
 )
 
-const grantTestWorkflowID = "wf-elevate-1"
+// grantTestWorkflowID is the authorize child workflow the server issued the
+// grant in; the device work must run in it.
+const grantTestWorkflowID = "wf-elevate-1_authorizeRole_abc123"
 
 type grantTestFixture struct {
 	provider *localProvider
@@ -90,6 +92,7 @@ func (f *grantTestFixture) sign(t *testing.T, req *models.AuthorizeRoleRequest, 
 	require.NoError(t, err)
 	g := grants.Grant{
 		ID:            "entry-1",
+		Action:        grants.ActionAuthorize,
 		WorkflowID:    grantTestWorkflowID,
 		Provider:      f.provider.GetIdentifier(),
 		DeviceID:      "device-alpha",
@@ -98,7 +101,7 @@ func (f *grantTestFixture) sign(t *testing.T, req *models.AuthorizeRoleRequest, 
 		IssuedAt:      f.now,
 		NotBefore:     f.now,
 		AuthorizeBy:   f.now.Add(10 * time.Minute),
-		ExpiresAt:     f.now.Add(24 * time.Hour),
+		ExpiresAt:     f.now.Add(10 * time.Minute),
 	}
 	if mutate != nil {
 		mutate(&g)
@@ -146,7 +149,7 @@ func requireGrantDenied(t *testing.T, err error, cause error) {
 }
 
 func authorizeWorkflowID() string {
-	return models.CreateChildWorkflowIDForEntry(grantTestWorkflowID, "authorizeRole", "entry-1")
+	return grantTestWorkflowID
 }
 
 func TestAuthorizeWithValidGrant(t *testing.T) {
@@ -226,6 +229,13 @@ func TestAuthorizeRefusesBadGrants(t *testing.T) {
 			cause: grants.ErrUnknownKey,
 		},
 		{
+			name: "revoke grant used to authorize",
+			prepare: func(t *testing.T, f *grantTestFixture, req *models.AuthorizeRoleRequest) {
+				f.sign(t, req, func(g *grants.Grant) { g.Action = grants.ActionRevoke })
+			},
+			cause: grants.ErrMismatch,
+		},
+		{
 			name:       "grant copied into another workflow",
 			workflowID: "attacker-started-workflow",
 			prepare: func(t *testing.T, f *grantTestFixture, req *models.AuthorizeRoleRequest) {
@@ -280,11 +290,16 @@ func TestAuthorizeActivityRefusesOtherDevicesWithoutGrants(t *testing.T) {
 	assert.Empty(t, broker.grantRequests)
 }
 
-func TestRevokeWithValidGrantAfterAuthorizeWindow(t *testing.T) {
+// A revoke runs in its own child workflow, with its own grant issued when
+// the revoke starts, so it works however long after the authorize it runs.
+func TestRevokeWithValidGrant(t *testing.T) {
+	const revokeWorkflowID = "wf-elevate-1_revokeRole_def456"
 	f := newGrantTestFixture(t)
 	req := f.request(t)
-	f.sign(t, req, nil)
-	f.now = f.now.Add(2 * time.Hour) // past AuthorizeBy, before ExpiresAt
+	f.sign(t, req, func(g *grants.Grant) {
+		g.Action = grants.ActionRevoke
+		g.WorkflowID = revokeWorkflowID
+	})
 
 	revokeReq := &models.RevokeRoleRequest{
 		AuthorizeRoleRequest: req,
@@ -301,7 +316,7 @@ func TestRevokeWithValidGrantAfterAuthorizeWindow(t *testing.T) {
 
 	env := newLocalProviderWorkflowEnvironment(f.provider)
 	env.SetStartWorkflowOptions(client.StartWorkflowOptions{
-		ID: models.CreateChildWorkflowIDForEntry(grantTestWorkflowID, "revokeRole", "entry-1") + "_retry_2",
+		ID: revokeWorkflowID,
 	})
 	env.ExecuteWorkflow(func(ctx workflow.Context, req *models.RevokeRoleRequest) (*models.RevokeRoleResponse, error) {
 		return f.provider.RevokeRole(ctx, req)

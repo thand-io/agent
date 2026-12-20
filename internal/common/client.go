@@ -2,6 +2,8 @@ package common
 
 import (
 	"crypto/sha256"
+	"os"
+	"strings"
 
 	"github.com/denisbrodbeck/machineid"
 	"github.com/google/uuid"
@@ -21,8 +23,22 @@ func getMachineDerivedDeviceID() uuid.UUID {
 	return uuid.UUID(hash[:16])
 }
 
-// GetClientIdentifier returns the stable machine-derived identifier used by
-// legacy call sites. Device registration and routing should prefer GetDeviceID.
+const clientIdentifierEnvVar = "THAND_AGENT_ID"
+
+// GetClientIdentifier returns the identifier this system uses for its
+// per-system Temporal workflow and task queue. THAND_AGENT_ID overrides it,
+// so several agents can run on one machine: a UUID is used as-is and any
+// other non-empty value is hashed to a UUID. Without the override it is the
+// machine-derived device ID.
 func GetClientIdentifier() uuid.UUID {
+	if value := strings.TrimSpace(os.Getenv(clientIdentifierEnvVar)); value != "" {
+		if parsed, err := uuid.Parse(value); err == nil {
+			return parsed
+		}
+
+		hash := sha256.Sum256([]byte(value))
+		return uuid.UUID(hash[:16])
+	}
+
 	return GetDeviceID()
 }

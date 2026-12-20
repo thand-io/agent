@@ -15,9 +15,10 @@ var configDeviceKeyCmd = &cobra.Command{
 	Short: "Print this device's attestation public key, creating the key if needed",
 	Long: `Print the public key this device signs its results with.
 
-Add the output to this device's definition on the server as public_key. The
-server then accepts results for this device only when they are signed with
-the matching private key, which never leaves this machine.`,
+Add the output to the server's grants.device_keys, keyed by this agent's
+system identifier (thand config device-id, unless THAND_AGENT_ID overrides
+it). The server then accepts results from this agent only when they are
+signed with the matching private key, which never leaves this machine.`,
 	Args:          cobra.NoArgs,
 	SilenceUsage:  true,
 	SilenceErrors: true,

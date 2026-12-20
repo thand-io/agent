@@ -43,9 +43,6 @@ type ConfigImpl interface {
 	// Tenants
 	GetTenant(name string) (*ProviderTenant, error)
 
-	// Devices
-	GetDevice(deviceID string) (*Device, error)
-
 	// Workflows
 	GetWorkflowByName(name string) (*Workflow, error)
 	GetWorkflowFromElevationRequest(elevationRequest *ElevateRequest) (*Workflow, error)

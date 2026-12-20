@@ -360,7 +360,6 @@ func (c *Config) ReloadConfig() error {
 			logrus.Infoln("Loaded workflows from external source:", len(workflows))
 			c.mu.Lock()
 			c.Workflows.Definitions = workflows
-			c.configGeneration++
 			c.mu.Unlock()
 		} else {
 			logrus.Warningln("No workflows loaded from external source")
@@ -379,7 +378,6 @@ func (c *Config) ReloadConfig() error {
 			logrus.Infoln("Loaded providers from external source:", len(providers))
 			c.mu.Lock()
 			c.Providers.Definitions = providers
-			c.configGeneration++
 			c.mu.Unlock()
 		} else {
 			logrus.Warningln("No providers loaded from external source")
@@ -396,7 +394,6 @@ func (c *Config) ReloadConfig() error {
 			logrus.Infoln("Loaded roles from external source:", len(roles))
 			c.mu.Lock()
 			c.Roles.Definitions = roles
-			c.configGeneration++
 			c.mu.Unlock()
 		} else {
 			logrus.Warningln("No roles loaded from external source")
@@ -603,9 +600,7 @@ func (c *Config) RegisterWithThandServer() error {
 		},
 	}
 
-	registration, err := c.syncWithEndpoint(thandLoginUrl, authentication, loginServerRegistrationOptions{
-		applyServices: true,
-	})
+	registration, err := c.syncWithEndpoint(thandLoginUrl, authentication)
 
 	if err != nil {
 		return fmt.Errorf("failed to register with thand server: %w", err)
@@ -625,39 +620,17 @@ func (c *Config) RegisterWithThandServer() error {
 
 }
 
-type loginServerRegistrationOptions struct {
-	applyServices bool
-}
-
 func (c *Config) RegisterWithLoginServer(auth *model.ReferenceableAuthenticationPolicy) (*RegistrationResponse, error) {
 
 	loginUrl := c.DiscoverLoginServerApiUrl(
 		c.GetLoginServerUrl(),
 	)
 
-	return c.syncWithEndpoint(loginUrl, auth, loginServerRegistrationOptions{
-		applyServices: true,
-	})
+	return c.syncWithEndpoint(loginUrl, auth)
 
 }
 
-func (c *Config) RefreshLoginServerRegistration(auth *model.ReferenceableAuthenticationPolicy) (*RegistrationResponse, error) {
-
-	loginUrl := c.DiscoverLoginServerApiUrl(
-		c.GetLoginServerUrl(),
-	)
-
-	return c.syncWithEndpoint(loginUrl, auth, loginServerRegistrationOptions{
-		applyServices: false,
-	})
-
-}
-
-func (c *Config) syncWithEndpoint(
-	loginUrl string,
-	authentication *model.ReferenceableAuthenticationPolicy,
-	options loginServerRegistrationOptions,
-) (*RegistrationResponse, error) {
+func (c *Config) syncWithEndpoint(loginUrl string, authentication *model.ReferenceableAuthenticationPolicy) (*RegistrationResponse, error) {
 
 	version, commit, _ := common.GetModuleBuildInfo()
 
@@ -665,7 +638,7 @@ func (c *Config) syncWithEndpoint(
 		Mode:       c.GetMode(),
 		Version:    version,
 		Commit:     commit,
-		Identifier: common.GetDeviceID(),
+		Identifier: common.GetClientIdentifier(),
 		Endpoint:   c.GetLoginServerUrl(),
 		Origin:     c.GetLocalServerUrl(),
 	})
@@ -702,7 +675,7 @@ func (c *Config) syncWithEndpoint(
 		Environment: &c.Environment,
 		Version:     version,
 		Commit:      commit,
-		Identifier:  common.GetDeviceID(),
+		Identifier:  common.GetClientIdentifier(),
 		Endpoint:    c.GetLoginServerUrl(),
 		Origin:      c.GetLocalServerUrl(),
 	})
@@ -781,7 +754,7 @@ func (c *Config) syncWithEndpoint(
 		}
 	}
 
-	if options.applyServices && registrationResponse.Services != nil {
+	if registrationResponse.Services != nil {
 
 		// Setup temporal services if provided
 		if registrationResponse.Services.Temporal != nil {

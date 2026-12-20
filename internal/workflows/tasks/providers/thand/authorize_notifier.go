@@ -10,7 +10,8 @@ import (
 	"github.com/thand-io/agent/internal/common"
 	"github.com/thand-io/agent/internal/models"
 	emailProvider "github.com/thand-io/agent/internal/providers/email"
-	localnotification "github.com/thand-io/agent/internal/providers/localnotification"
+	localNotificationProvider "github.com/thand-io/agent/internal/providers/localnotification"
+	localPresenceProvider "github.com/thand-io/agent/internal/providers/localpresence"
 	slackProvider "github.com/thand-io/agent/internal/providers/slack"
 	thandFunction "github.com/thand-io/agent/internal/workflows/functions/providers/thand"
 )
@@ -109,14 +110,22 @@ func (a *authorizerNotifier) GetPayload(toIdentity *models.Identity) models.Noti
 			logrus.WithError(err).Error("Failed to convert email request")
 			return models.NotificationRequest{}
 		}
-	} else if strings.Compare(a.GetProviderName(), localnotification.ProviderName) == 0 {
-		return localNotificationPayload(
-			*a.req,
-			elevationReq,
-			localNotificationTitleForRole("Access approved", elevationReq),
-			fmt.Sprintf("Your access request for role %s has been approved", localPresenceRoleName(elevationReq)),
-			a.workflowTask.GetWorkflowID(),
-		)
+	} else if strings.Compare(a.GetProviderName(), localNotificationProvider.ProviderName) == 0 {
+		roleName := "unknown"
+		if elevationReq.Role != nil && len(elevationReq.Role.Name) > 0 {
+			roleName = elevationReq.Role.Name
+		}
+		body := fmt.Sprintf("Approved: %s", roleName)
+		if len(elevationReq.Duration) > 0 {
+			body = fmt.Sprintf("Approved: %s (%s)", roleName, elevationReq.Duration)
+		}
+		return BuildLocalNotificationPayload(toIdentity, "Access approved", body)
+	} else if strings.Compare(a.GetProviderName(), localPresenceProvider.ProviderName) == 0 {
+		roleName := "unknown"
+		if elevationReq.Role != nil && len(elevationReq.Role.Name) > 0 {
+			roleName = elevationReq.Role.Name
+		}
+		return BuildLocalPresencePayload(toIdentity, fmt.Sprintf("Approve access for %s", roleName))
 	} else {
 		logrus.WithField("provider", a.GetProviderName()).Error("Unsupported provider type")
 		return models.NotificationRequest{}

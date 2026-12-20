@@ -25,19 +25,25 @@ const (
 	ActionRevoke    Action = "revoke"
 )
 
-// Grant is the server's signed statement that one execution-plan entry was
-// approved and may run on one device. One grant covers both authorize and
-// revoke for its entry: authorize only until AuthorizeBy, revoke until
-// ExpiresAt, so revocation can keep retrying after a device reconnects.
+// Grant is the server's signed statement that one approved authorize or
+// revoke may run on one agent, inside one Temporal workflow. The server issues
+// a fresh grant in each authorize and revoke child workflow, right before it
+// routes the work to the agent's system task queue, so the window is short.
+// Grants issued before Action existed carry no action and allow authorize
+// until AuthorizeBy and revoke until ExpiresAt.
 type Grant struct {
 	Version int `json:"v"`
-	// ID is the execution-plan entry ID. The local provider also uses it as
-	// the broker grant_id, so the grant, the broker lease and the plan entry
-	// share one identity.
+	// ID is the grant ID. The local provider also uses it as the broker
+	// grant_id, so the authorize grant and the broker lease share one
+	// identity; the revoke grant for that lease reuses the same ID.
 	ID string `json:"id"`
-	// Nonce makes every issued grant unique even when an entry is re-planned.
+	// Action is what the grant allows: authorize or revoke. Each child
+	// workflow gets its own grant, so a revoke grant cannot authorize.
+	Action Action `json:"action,omitempty"`
+	// Nonce makes every issued grant unique even when the same ID is reused.
 	Nonce string `json:"nonce"`
-	// WorkflowID is the parent (elevation) workflow that planned the entry.
+	// WorkflowID is the authorize or revoke child workflow that the device
+	// work must run in.
 	WorkflowID string `json:"workflow_id"`
 	Provider   string `json:"provider"`
 	DeviceID   string `json:"device_id"`
@@ -206,6 +212,9 @@ func (v *Verifier) Verify(env *Envelope, expect Expectation) (*Grant, error) {
 	}
 	if expect.Action != ActionAuthorize && expect.Action != ActionRevoke {
 		return nil, fmt.Errorf("%w: unknown action %q", ErrMismatch, expect.Action)
+	}
+	if g.Action != "" && g.Action != expect.Action {
+		return nil, fmt.Errorf("%w: grant is for %s, not %s", ErrMismatch, g.Action, expect.Action)
 	}
 
 	now := expect.Now

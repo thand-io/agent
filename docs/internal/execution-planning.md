@@ -7,6 +7,9 @@ nav_order: 2
 
 # Execution Planning
 
+> **Superseded.** The device registry, device routing and execution planning described here were taken out of this branch, which now carries only the macOS privilege broker, localbroker and the local sudo provider. Routing to devices is being rebuilt on Temporal per-system workflows in thand-io/agent#340. This page is kept as the record of the original design.
+
+
 This document describes the internal `execution_plan` contract and the rules that `authorize` and `revoke` rely on.
 
 ## Why Execution Planning Exists

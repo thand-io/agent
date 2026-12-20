@@ -7,6 +7,9 @@ nav_order: 8
 
 # Local Sudo Configuration
 
+> **Note.** This branch now carries the macOS privilege broker, localbroker and the local sudo provider only. The sections below that describe device policy (`devices:`), the Temporal device-route and device-definition registries, execution planning, `local-presence` approvals and `local-notification` routing describe a design that was taken out of this branch. Routing work to the right machine is being rebuilt in thand-io/agent#340, and these docs will be updated there.
+
+
 Local sudo is configured in two parts:
 
 - the local provider enables the device-local execution backend
@@ -168,11 +171,11 @@ devices:
 
 ## Signed Grants
 
-Routing a request to a device's task queue does not prove the request was approved: anyone with Temporal namespace credentials can poll a queue or start workflows. Signed grants let the device check for itself. The design is in [ADR: Signed Grants for Device Work](/internal/adr-signed-grants.html).
+Routing a request to an agent's system task queue does not prove the request was approved: anyone with Temporal namespace credentials can poll a queue or start workflows. Signed grants let the agent check for itself. The design is in [ADR: Signed Grants for Device Work](/internal/adr-signed-grants.html).
 
-- The server signs a grant for each device entry when it builds the execution plan, after approvals. The grant names the workflow, plan entry (the broker `grant_id`), provider, device, identity, a digest of the exact request, and a time window.
-- The device verifies the grant before it calls the broker: signature, this device, this request, the window, and that no other workflow execution has used it. A failed check is a non-retryable `GrantDenied` error and an audit log line (`event=grant.denied`).
-- The device signs an attestation of what it did with its own key. If the device definition has a `public_key`, the server only accepts results that carry a valid attestation.
+- When a provider's provisioning runs on the agent, the authorize and revoke child workflows ask the server to sign a grant right before they route the work to the agent's queue. The grant names that child workflow, the action, the grant ID (the broker `grant_id`), provider, the agent's system identifier, identity, a digest of the exact request, and a 10-minute window.
+- The agent verifies the grant before it calls the broker: signature, this agent, this action, this request, the window, that it runs in the named workflow, and that no other workflow execution has used it. A failed check is a non-retryable `GrantDenied` error and an audit log line (`event=grant.denied`).
+- The agent signs an attestation of what it did with its own key. If the server has a key pinned for that agent in `grants.device_keys`, it only accepts results that carry a valid attestation.
 
 Setup:
 
@@ -203,19 +206,21 @@ Setup:
              -----END PUBLIC KEY-----
    ```
 
-3. Enroll the device's own key: run `thand config device-key` on the device and add the output to its definition on the server:
+3. Enroll the agent's own key: run `thand config device-key` and `thand config device-id` on the agent, and pin the key on the server under that ID (or under `THAND_AGENT_ID`, if the agent sets it):
 
    ```yaml
-   devices:
-     device-alpha:
-       device_id: "11111111-2222-3333-4444-555555555555"
-       public_key: |
-         -----BEGIN PUBLIC KEY-----
-         ...
-         -----END PUBLIC KEY-----
+   services:
+     temporal:
+       grants:
+         signing_key_file: "/etc/thand/grant-signing.pem"
+         device_keys:
+           "11111111-2222-3333-4444-555555555555": |
+             -----BEGIN PUBLIC KEY-----
+             ...
+             -----END PUBLIC KEY-----
    ```
 
-4. Once every server and device is configured, set `grants.required: true` on both. Until then, missing grants and attestations are logged and allowed; a grant or attestation that is present but wrong is always refused. A device with `trusted_keys` set always requires a grant.
+4. Once every server and agent is configured, set `grants.required: true` on both. The server then refuses to route agent work when no live agent was found, when the agent has no pinned key, or when it has no signing key. Until then, missing grants and attestations are logged and allowed; a grant or attestation that is present but wrong is always refused. An agent with `trusted_keys` set always requires a grant.
 
 Roll out in that order (server key, then devices, then `required`), so no device starts requiring grants before the server issues them.
 
