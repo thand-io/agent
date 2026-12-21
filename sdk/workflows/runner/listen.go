@@ -10,6 +10,7 @@ import (
 	"github.com/serverlessworkflow/sdk-go/v3/model"
 	"github.com/sirupsen/logrus"
 	"github.com/thand-io/agent/internal/common"
+	"github.com/thand-io/agent/internal/config/services/temporal/signedreq"
 	"github.com/thand-io/agent/sdk/workflows/models"
 	sdkWorkflowsModel "github.com/thand-io/agent/sdk/workflows/models"
 	"go.temporal.io/sdk/workflow"
@@ -26,11 +27,38 @@ func (r *ResumableWorkflowRunner) executeListenTask(
 
 }
 
+// AgentEventCheck decides whether a listener acts on an event that a
+// verified agent sent to a workflow running somewhere other than that
+// agent's own task queue. Return nil to accept it.
+type AgentEventCheck func(agentID string, event *cloudevents.Event) error
+
+// ListenTaskHandler waits for an event. When request signing is on it acts
+// only on events a server sent, or that an agent sent to a workflow on its
+// own task queue; see ListenTaskHandlerWithAgentCheck.
 func ListenTaskHandler(
 	workflowTask sdkWorkflowsModel.WorkflowTaskSupport,
 	taskName string,
 	listen *model.ListenTask,
 	input any,
+) (any, error) {
+	return ListenTaskHandlerWithAgentCheck(workflowTask, taskName, listen, input, nil)
+}
+
+// ListenTaskHandlerWithAgentCheck is ListenTaskHandler that also acts on
+// events from other agents when agentCheck accepts them.
+//
+// Every event signal is paired with its sender (signedreq.SignalSender).
+// With signing off nothing changes. Otherwise an event is acted on only if a
+// server signed it, or an agent signed it and either the workflow runs on
+// that agent's own task queue (its worker already runs this code) or
+// agentCheck accepts it. In enforce mode anything else is dropped and the
+// listener keeps waiting; in audit mode it is logged and let through.
+func ListenTaskHandlerWithAgentCheck(
+	workflowTask sdkWorkflowsModel.WorkflowTaskSupport,
+	taskName string,
+	listen *model.ListenTask,
+	input any,
+	agentCheck AgentEventCheck,
 ) (any, error) {
 
 	log := workflowTask.GetLogger()
@@ -72,6 +100,24 @@ func ListenTaskHandler(
 
 			var signalEvent cloudevents.Event
 			c.Receive(cancelCtx, &signalEvent)
+
+			// Pair this signal with its sender before anything else, so the
+			// sender queue stays in step with the channel.
+			sender := signedreq.SignalSender(cancelCtx, models.TemporalEventSignalName)
+			if err := admitEvent(cancelCtx, sender, &signalEvent, agentCheck); err != nil {
+				log.WithError(err).WithFields(logrus.Fields{
+					"taskName":    taskName,
+					"senderKind":  sender.Kind,
+					"senderID":    sender.ID,
+					"eventType":   signalEvent.Type(),
+					"eventSource": signalEvent.Source(),
+					"enforced":    sender.Enforcing(),
+				}).Warn("Event sender not allowed for this listener")
+				if sender.Enforcing() {
+					input = nil
+					return
+				}
+			}
 
 			input = signalEvent
 
@@ -223,6 +269,44 @@ func ListenTaskHandler(
 
 	}
 
+}
+
+// admitEvent decides whether the listener may act on an event, given who
+// sent it. See ListenTaskHandlerWithAgentCheck.
+func admitEvent(
+	ctx workflow.Context,
+	sender signedreq.Sender,
+	event *cloudevents.Event,
+	agentCheck AgentEventCheck,
+) error {
+	switch sender.Status {
+	case signedreq.SenderNotChecked:
+		return nil
+	case signedreq.SenderVerified:
+	default:
+		return errors.New("event has no verified sender")
+	}
+
+	switch sender.Kind {
+	case signedreq.PrincipalServer:
+		return nil
+	case signedreq.PrincipalAgent:
+		if sender.ID == "" {
+			return errors.New("agent has no ID")
+		}
+		if sender.ID == workflow.GetInfo(ctx).TaskQueueName {
+			return nil
+		}
+		if agentCheck == nil {
+			return fmt.Errorf("agent %q may not send events to this listener", sender.ID)
+		}
+		if err := agentCheck(sender.ID, event); err != nil {
+			return fmt.Errorf("agent %q: %w", sender.ID, err)
+		}
+		return nil
+	default:
+		return fmt.Errorf("unknown sender kind %q", sender.Kind)
+	}
 }
 
 func handleListenTask(

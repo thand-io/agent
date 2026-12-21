@@ -31,6 +31,10 @@ type TemporalClient struct {
 	// SetPayloadSigningSecret before Initialize.
 	payloadCodec *PayloadSigningCodec
 
+	// requestSigning signs and checks workflow starts, signals and updates.
+	// Set it with SetRequestSigning before Initialize.
+	requestSigning *requestSigning
+
 	mu             sync.Mutex
 	readyCh        chan struct{}
 	closeReadyOnce sync.Once
@@ -95,6 +99,8 @@ func (a *TemporalClient) Initialize() error {
 		Identity:  a.taskQueue,
 	}
 
+	clientOptions.Interceptors = a.requestSigning.clientInterceptors()
+
 	if a.payloadCodec != nil {
 		clientOptions.DataConverter = a.newDataConverter()
 	} else {
@@ -139,6 +145,12 @@ func (a *TemporalClient) Initialize() error {
 	workerOptions := worker.Options{
 		Identity:                         a.GetIdentity(),
 		MaxConcurrentActivityTaskPollers: 5,
+	}
+
+	if a.requestSigning != nil && a.requestSigning.verifier != nil {
+		// Signal arguments are read with the same converter the worker uses.
+		a.requestSigning.verifier.Converter = a.newDataConverter()
+		workerOptions.Interceptors = a.requestSigning.workerInterceptors()
 	}
 
 	if !a.config.DisableVersioning {

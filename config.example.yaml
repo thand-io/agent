@@ -37,6 +37,16 @@ services:
     #   mtls_vault_type: "pem"  # pem, pkcs12, or auto-detect
     #   mtls_vault_password: ""  # For encrypted PKCS12
 
+    # Signed requests: each process signs workflow starts, signals and
+    # updates with its own key, and workers check them. off | audit | enforce
+    # request_signing:
+    #   mode: audit
+    #   private_key_file: "/etc/thand/temporal-signing.pem"
+    #   trusted_keys:
+    #     - id: "server-eu-1"
+    #       kind: server
+    #       public_key: "base64 or PEM Ed25519 public key"
+
 # Server Configuration
 server:
   host: "0.0.0.0"

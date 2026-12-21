@@ -251,6 +251,11 @@ External service integrations and configurations.
 | `services.temporal.mtls_cert_path` | string | - | Path to mTLS certificate file |
 | `services.temporal.disable_versioning` | boolean | `false` | Disable worker versioning |
 | `services.temporal.allow_unsigned_payloads` | boolean | `false` | Accept unsigned workflow payloads (migration only) |
+| `services.temporal.request_signing.mode` | string | `off` | Signed Temporal requests: `off`, `audit` or `enforce` |
+| `services.temporal.request_signing.key_id` | string | client identifier | ID of this process's signing key |
+| `services.temporal.request_signing.private_key_file` | string | - | This process's Ed25519 key (PKCS#8 PEM) |
+| `services.temporal.request_signing.trusted_keys` | list | `[]` | Other servers' and agents' public keys (`id`, `kind`, `public_key`) |
+| `services.temporal.request_signing.max_skew` | duration | `24h` | How far a request's signing time may be from workflow time |
 
 ### Large Language Model (LLM) Configuration
 
