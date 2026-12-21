@@ -508,12 +508,66 @@ Temporal provides durable workflow orchestration for access request workflows, a
 | `services.temporal.namespace` | string | `default` | Temporal namespace |
 | `services.temporal.disable_versioning` | boolean | `false` | Disable worker versioning for testing |
 | `services.temporal.allow_unsigned_payloads` | boolean | `false` | Accept workflow payloads without a signature. Only for draining workflows started before payload signing; do not leave enabled |
+| `services.temporal.request_signing.mode` | string | `off` | `off`, `audit` or `enforce`. See [Request Signing](#request-signing) |
+| `services.temporal.request_signing.key_id` | string | client identifier | ID of this process's signing key. Agents should keep the default |
+| `services.temporal.request_signing.private_key_file` | string | - | This process's Ed25519 private key, PKCS#8 PEM. Required for `enforce` |
+| `services.temporal.request_signing.trusted_keys` | list | `[]` | Public keys of the other servers and agents whose requests this worker accepts |
+| `services.temporal.request_signing.max_skew` | duration | `24h` | How far a request's signing time may be from workflow time |
 
 ### Payload Signing
 
 In server mode, every payload Thand writes to Temporal (workflow inputs, signals, activity and child workflow arguments) is signed with a key derived from the server `secret`, and every payload it reads is verified. Payloads that are unsigned or carry the wrong signature are rejected, so Temporal namespace credentials on their own cannot start, resume, approve or grant through Thand workflows.
 
 All Thand servers that share a namespace must use the same `secret`. Changing the secret makes in-flight workflows unreadable, so drain them first. Because payloads are wrapped, the Temporal Web UI and CLI show them as binary.
+
+### Request Signing
+
+Payload signing proves a payload was written by a process that holds the shared `secret`. Every server and agent holds that secret, so it can't tell them apart, and anyone with a laptop's config can still drive any workflow. Request signing closes that gap.
+
+With request signing on, every Thand process signs each workflow start, signal and update it sends with its **own** Ed25519 key. The signature covers the namespace, workflow ID, request kind, its name (workflow type, signal or update name) and a hash of the arguments, so a signed request can't be pointed at another workflow, renamed, or have its arguments swapped. Before any workflow code runs, the worker checks the signature, the signing time, that the request hasn't been replayed in this run, and then the policy below.
+
+| `mode` | What the worker does with a request that fails |
+|--------|------------------------------------------------|
+| `off` (default) | Nothing: requests aren't signed or checked |
+| `audit` | Logs it and lets it through. Use this first, to find senders without keys |
+| `enforce` | A workflow start fails at once (`SignedRequestRejected`); an update is refused before it reaches history; a signal is ignored by the workflow |
+
+**Policy.** Servers may make any request. An agent may start, signal and update its own system workflow (its client identifier) and anything on its own task queue, and may send the approval `event` signal to any workflow, which is how local presence approvals arrive. Anything else from an agent is refused. Workflows can call `signedreq.NextSignalSender` to see which server or agent sent each signal.
+
+Child workflows, and later runs of a workflow (continue-as-new, retries, cron), are trusted because only verified workflow code can create them.
+
+**Keys.** Create one key per server and per agent:
+
+```bash
+openssl genpkey -algorithm ed25519 -out temporal-signing.pem
+# public key to put in other processes' trusted_keys
+openssl pkey -in temporal-signing.pem -pubout
+```
+
+```yaml
+services:
+  temporal:
+    request_signing:
+      mode: audit
+      private_key_file: /etc/thand/temporal-signing.pem
+      trusted_keys:
+        - id: server-eu-1          # another server's key_id
+          kind: server
+          public_key: |
+            -----BEGIN PUBLIC KEY-----
+            MCowBQYDK2VwAyEA...
+            -----END PUBLIC KEY-----
+        - id: 6f1c2d8e-...         # an agent's client identifier
+          kind: agent
+          public_key: "base64 of the 32 raw key bytes also works"
+```
+
+A process always trusts its own key. A server's `key_id` defaults to its client identifier; set it to something readable if you like. An agent's `key_id` must stay its client identifier, because the policy matches it against the agent's workflow and task queue.
+
+{: .warning }
+> `trusted_keys` is append-only. Workers check signatures again when they replay history, so removing or changing a key that signed a still-running workflow makes that workflow fail to replay. To retire a key, give its replacement a new ID and remove the old one only after its workflows have finished. There is no per-agent revocation yet: while agents share the namespace credential, cutting one off means rotating that credential and the `secret`.
+
+**Limits.** Request signing guards the work a worker does. It doesn't stop someone with namespace credentials from terminating, cancelling or resetting workflows, or from reading history; that still needs namespace access control. Signals that fail are already in history, so a flood of them still grows it.
 
 ### Authentication Modes
 

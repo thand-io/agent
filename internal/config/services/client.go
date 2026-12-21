@@ -7,6 +7,7 @@ import (
 	"github.com/sirupsen/logrus"
 	"github.com/thand-io/agent/internal/common"
 	"github.com/thand-io/agent/internal/config/services/temporal"
+	"github.com/thand-io/agent/internal/config/services/temporal/signedreq"
 	"github.com/thand-io/agent/internal/models"
 )
 
@@ -405,6 +406,16 @@ func (e *localClient) ReloadTemporal() error {
 			return fmt.Errorf("configuring temporal payload signing: %w", err)
 		}
 		logrus.WithError(err).Warn("Temporal payload signing not configured")
+	}
+
+	// Sign every workflow start, signal and update with this process's own
+	// key, and check them in the worker (services.temporal.request_signing).
+	principalKind := signedreq.PrincipalAgent
+	if e.config.IsServer() {
+		principalKind = signedreq.PrincipalServer
+	}
+	if err := temporalService.SetRequestSigning(common.GetClientIdentifier().String(), principalKind); err != nil {
+		return fmt.Errorf("configuring temporal request signing: %w", err)
 	}
 
 	if err := temporalService.Initialize(); err != nil {

@@ -59,6 +59,50 @@ type TemporalConfig struct {
 	// Use it only while draining workflows started before payload signing was
 	// enabled; leaving it on lets anyone with namespace access forge inputs.
 	AllowUnsignedPayloads bool `mapstructure:"allow_unsigned_payloads" default:"false"`
+
+	// RequestSigning signs every workflow start, signal and update with this
+	// process's own key, and has the worker check them before workflow code
+	// runs.
+	RequestSigning TemporalRequestSigningConfig `mapstructure:"request_signing"`
+}
+
+// Request signing modes.
+const (
+	TemporalRequestSigningOff     = "off"
+	TemporalRequestSigningAudit   = "audit"
+	TemporalRequestSigningEnforce = "enforce"
+)
+
+// TemporalRequestSigningConfig configures signed Temporal requests.
+type TemporalRequestSigningConfig struct {
+	// Mode is off, audit (sign, check and log failures) or enforce (also
+	// refuse starts and updates and drop signals that fail).
+	Mode string `mapstructure:"mode" default:"off"`
+
+	// KeyID names this process's key. Defaults to the client identifier,
+	// which is what the policy expects for agents.
+	KeyID string `mapstructure:"key_id" default:""`
+
+	// PrivateKeyFile is this process's Ed25519 key, PKCS#8 PEM.
+	PrivateKeyFile string `mapstructure:"private_key_file" default:""`
+
+	// TrustedKeys are the other servers and agents whose requests this
+	// worker accepts. This process's own key is trusted automatically.
+	// Never remove or change an entry while workflows it signed may still
+	// replay; add a new key ID instead.
+	TrustedKeys []TemporalTrustedKey `mapstructure:"trusted_keys"`
+
+	// MaxSkew is how far a request's signing time may be from workflow
+	// time. It must cover the longest a signal can wait for a worker, such
+	// as a deploy or an outage. Defaults to 24 hours.
+	MaxSkew time.Duration `mapstructure:"max_skew"`
+}
+
+// TemporalTrustedKey is a public key the worker accepts requests from.
+type TemporalTrustedKey struct {
+	ID        string `mapstructure:"id"`
+	Kind      string `mapstructure:"kind"`       // server or agent
+	PublicKey string `mapstructure:"public_key"` // PKIX PEM or base64 of the 32 raw bytes
 }
 
 // HasMtlsConfig returns true if any mTLS configuration is present
