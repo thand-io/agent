@@ -84,6 +84,8 @@ func (a *TemporalClient) SetRequestSigning(keyID, kind string) error {
 		Keys:    keys,
 		Policy:  signedreq.DefaultPolicy(sdkWorkflowsModel.TemporalEventSignalName),
 		MaxSkew: cfg.MaxSkew,
+		// Listeners check who sent each event; see runner.ListenTaskHandler.
+		SenderSignals: []string{sdkWorkflowsModel.TemporalEventSignalName},
 		Logger: func(msg string, fields map[string]any) {
 			logrus.WithFields(fields).Warn(msg)
 		},

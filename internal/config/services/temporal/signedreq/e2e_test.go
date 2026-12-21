@@ -138,7 +138,7 @@ func TestSignedRequestsAgainstTemporal(t *testing.T) {
 	var logMu sync.Mutex
 	var logs []string
 	newVerifier := func(mode Mode) *Verifier {
-		return &Verifier{Mode: mode, Keys: keys, Policy: DefaultPolicy("event"), Logger: func(msg string, f map[string]any) {
+		return &Verifier{Mode: mode, Keys: keys, Policy: DefaultPolicy("event"), SenderSignals: []string{"event"}, Logger: func(msg string, f map[string]any) {
 			logMu.Lock()
 			defer logMu.Unlock()
 			logs = append(logs, fmt.Sprintf("%s %v", msg, f))

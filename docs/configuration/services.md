@@ -532,7 +532,15 @@ With request signing on, every Thand process signs each workflow start, signal a
 | `audit` | Logs it and lets it through. Use this first, to find senders without keys |
 | `enforce` | A workflow start fails at once (`SignedRequestRejected`); an update is refused before it reaches history; a signal is ignored by the workflow |
 
-**Policy.** Servers may make any request. An agent may start, signal and update its own system workflow (its client identifier) and anything on its own task queue, and may send the approval `event` signal to any workflow, which is how local presence approvals arrive. Anything else from an agent is refused. Workflows can call `signedreq.NextSignalSender` to see which server or agent sent each signal.
+**Policy.** Servers may make any request. An agent may start, signal and update its own system workflow (its client identifier) and anything on its own task queue, and may send the `event` signal to any workflow, which is how local presence approvals arrive. Anything else from an agent is refused.
+
+**Who may approve.** Because agents may send `event` to any workflow, the workflow also checks who sent each event before it acts on it:
+
+- Events signed by a server are accepted.
+- An event from an agent is accepted by a `listen` task only if the workflow runs on that agent's own task queue.
+- The `approvals` task also accepts a local presence approval from an agent, but only if this workflow asked **that agent** to confirm presence, for **that approver**. Each request can be answered once.
+
+Anything else is dropped in `enforce` mode, and the task keeps waiting; in `audit` mode it is logged and let through. So a stolen agent key can't approve elevations it wasn't asked about. With `mode: off` nothing is checked, as before.
 
 Child workflows, and later runs of a workflow (continue-as-new, retries, cron), are trusted because only verified workflow code can create them.
 

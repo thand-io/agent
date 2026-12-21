@@ -12,8 +12,12 @@ import "fmt"
 //   - start, signal and update workflows on its own task queue, which only
 //     its own worker runs;
 //   - send the approval event signal (approvalSignal) to any workflow. Local
-//     presence approvals arrive this way. Workflows that act on approvals
-//     must check NextSignalSender before trusting one from an agent.
+//     presence approvals arrive this way. The policy can't tell which
+//     workflows asked which agent, so the workflow checks that itself:
+//     listeners call SignalSender and, by default, ignore events from an
+//     agent unless the workflow runs on that agent's own queue or the
+//     listener accepts it (the approvals task accepts a local presence
+//     approval only from the agent it asked, for the approver it asked).
 //
 // Anything else from an agent is refused.
 func DefaultPolicy(approvalSignal string) Policy {

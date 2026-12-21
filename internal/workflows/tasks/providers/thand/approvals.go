@@ -12,6 +12,7 @@ import (
 	"github.com/sirupsen/logrus"
 	"github.com/thand-io/agent/internal/common"
 	"github.com/thand-io/agent/internal/models"
+	localPresenceProvider "github.com/thand-io/agent/internal/providers/localpresence"
 	thandFunction "github.com/thand-io/agent/internal/workflows/functions/providers/thand"
 	taskModel "github.com/thand-io/agent/internal/workflows/tasks/model"
 	sdkConstants "github.com/thand-io/agent/sdk/constants"
@@ -126,7 +127,10 @@ func (t *thandTask) executeApprovalsTask(
 
 	logrus.Infof("Executing Thand monitor task: %s", taskName)
 
-	approval, err := runner.ListenTaskHandler(
+	// Approvals elevate access, so an agent's approval counts only if this
+	// workflow asked that agent to confirm presence for that approver (see
+	// presenceApprovalCheck). Servers' approvals are accepted as before.
+	approval, err := runner.ListenTaskHandlerWithAgentCheck(
 		workflowTask, fmt.Sprintf("%s.listen", taskName), &model.ListenTask{
 			Listen: model.ListenTaskConfiguration{
 				To: &model.EventConsumptionStrategy{
@@ -139,7 +143,7 @@ func (t *thandTask) executeApprovalsTask(
 					},
 				},
 			},
-		}, input)
+		}, input, presenceApprovalCheck(workflowTask))
 
 	if err != nil {
 
@@ -480,6 +484,14 @@ func (t *thandTask) makeApprovalNotifications(
 
 			recipientIdentity.ID = recipientID
 			recipientPayload := approvalNotifier.GetPayload(recipientIdentity)
+
+			// Remember which agent we're asking to confirm presence, and for
+			// whom, so its answer can be checked when it arrives.
+			if approvalNotifier.GetProviderName() == localPresenceProvider.ProviderName {
+				if target := newPresenceApprovalSignalTarget(workflowTask, recipientIdentity); target != nil {
+					recordPresenceChallenge(workflowTask, presenceChallengeAgent(workflowTask), target.UserBase64)
+				}
+			}
 
 			notifyTasks = append(notifyTasks, notifyTask{
 				Recipient:    recipientID,

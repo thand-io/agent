@@ -80,6 +80,10 @@ type Verifier struct {
 	Converter converter.DataConverter
 	// Logger receives one call per failed check.
 	Logger func(msg string, fields map[string]any)
+	// SenderSignals names the signals whose senders are recorded for
+	// SignalSender. Every Receive on one of these channels must be paired
+	// with one SignalSender call.
+	SenderSignals []string
 }
 
 // WorkerInterceptor returns the interceptor for worker.Options.Interceptors.
@@ -101,6 +105,18 @@ func (v *Verifier) skew() time.Duration {
 }
 
 func (v *Verifier) enforcing() bool { return v.Mode == ModeEnforce }
+
+// tracks reports whether senders of this signal are recorded for SignalSender.
+// Only listed names are kept, so frequent signals such as heartbeats don't
+// grow workflow memory.
+func (v *Verifier) tracks(signalName string) bool {
+	for _, n := range v.SenderSignals {
+		if n == signalName {
+			return true
+		}
+	}
+	return false
+}
 
 func (v *Verifier) log(msg string, fields map[string]any) {
 	if v.Logger != nil {
@@ -130,19 +146,65 @@ type workflowInbound struct {
 
 type sendersKey struct{}
 
-// NextSignalSender returns the verified sender of the oldest signal of this
-// name that the workflow hasn't asked about yet. Signals of one name reach a
-// channel in the order they arrive, so calling it once after each Receive
-// pairs every signal with its sender. ok is false when request signing isn't
-// enabled on this worker or the signal had no verified sender (audit mode).
-func NextSignalSender(ctx workflow.Context, signalName string) (Principal, bool) {
+// SenderStatus says what is known about who sent a signal.
+type SenderStatus int
+
+const (
+	// SenderNotChecked: request signing is off on this worker, so nothing
+	// was checked. Behaviour is the same as before signing existed.
+	SenderNotChecked SenderStatus = iota
+	// SenderUnverified: signing is on but the signal had no valid
+	// signature (audit mode lets these through), or its sender wasn't
+	// recorded. Treat it as coming from anyone.
+	SenderUnverified
+	// SenderVerified: Principal signed the signal.
+	SenderVerified
+)
+
+// Sender is who sent one signal, as far as this worker can tell.
+type Sender struct {
+	Principal
+	Status SenderStatus
+	// Mode is the worker's mode, so callers can enforce or only log the same
+	// way the interceptor does. Empty when Status is SenderNotChecked.
+	Mode Mode
+}
+
+// Enforcing reports whether a caller should refuse what this sender asks for
+// when its own checks fail, rather than only log it.
+func (s Sender) Enforcing() bool { return s.Mode == ModeEnforce }
+
+// SignalSender returns the sender of the oldest signal of this name that the
+// workflow hasn't asked about yet. Signals of one name reach a channel in the
+// order they arrive, so calling it once after each Receive pairs every signal
+// with its sender. Only names listed in Verifier.SenderSignals are recorded;
+// for any other name, or if the record is somehow empty, it fails closed and
+// reports SenderUnverified.
+func SignalSender(ctx workflow.Context, signalName string) Sender {
 	i, _ := ctx.Value(sendersKey{}).(*workflowInbound)
-	if i == nil || len(i.senders[signalName]) == 0 {
-		return Principal{}, false
+	if i == nil {
+		return Sender{Status: SenderNotChecked}
 	}
-	p := i.senders[signalName][0]
-	i.senders[signalName] = i.senders[signalName][1:]
-	return p, p.Kind != ""
+	out := Sender{Status: SenderUnverified, Mode: i.v.Mode}
+	q := i.senders[signalName]
+	if len(q) == 0 {
+		return out
+	}
+	p := q[0]
+	i.senders[signalName] = q[1:]
+	if p.Kind == "" {
+		return out
+	}
+	out.Principal = p
+	out.Status = SenderVerified
+	return out
+}
+
+// NextSignalSender is SignalSender for callers that only need a verified
+// principal. ok is false unless the sender was verified.
+func NextSignalSender(ctx workflow.Context, signalName string) (Principal, bool) {
+	s := SignalSender(ctx, signalName)
+	return s.Principal, s.Status == SenderVerified
 }
 
 func readEnvelope(header map[string]*commonpb.Payload, key string) (*Envelope, error) {
@@ -245,7 +307,9 @@ func (i *workflowInbound) HandleSignal(ctx workflow.Context, in *interceptor.Han
 			return nil
 		}
 	}
-	i.senders[in.SignalName] = append(i.senders[in.SignalName], who)
+	if i.v.tracks(in.SignalName) {
+		i.senders[in.SignalName] = append(i.senders[in.SignalName], who)
+	}
 	return i.Next.HandleSignal(ctx, in)
 }
 
